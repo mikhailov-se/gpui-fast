@@ -1649,6 +1649,11 @@ impl<V: View> ViewElement<V> {
                     {
                         return window.splice_prepaint(global_id, splice, cx);
                     }
+                    crate::bucky_trace::layer(format_args!(
+                        "splice abandoned {} context={}",
+                        crate::bucky_trace::name_of(entity_id),
+                        window.retained_context_matches(previous, bounds)
+                    ));
                     window.abandon_splice(splice);
                     self.build_at_retained_layout(previous, global_id, bounds, window, cx)
                 }
