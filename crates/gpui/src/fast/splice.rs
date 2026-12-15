@@ -30,8 +30,8 @@ use crate::key_dispatch::{DispatchNodeId, DispatchTree};
 use crate::window::DeferredDraw;
 use crate::window::{PaintIndex, PrepaintStateIndex};
 use crate::{
-    AnyView, App, ContentMask, ElementId, EntityId, FocusId, GlobalElementId, HitboxId, LayoutId,
-    Pixels, Point, StyleRefinement, View, ViewElement, Window,
+    AnyView, App, Bounds, ContentMask, ElementId, EntityId, FocusId, GlobalElementId, HitboxId,
+    LayoutId, Pixels, Point, StyleRefinement, View, ViewElement, Window,
 };
 use collections::FxHashSet;
 use smallvec::SmallVec;
@@ -217,6 +217,9 @@ pub(crate) struct Splice {
     /// layout the same for it to be drawn around the gap. See
     /// [`Window::splice_layout_holds`].
     held: Vec<(LayoutId, taffy::Layout)>,
+    /// Bucky: for a cached view, the nodes its prepaint claimed outside the
+    /// gaps, kept already. See [`Window::splice_cached`].
+    cached_kept: Option<Vec<u64>>,
 }
 
 impl Splice {
@@ -602,7 +605,194 @@ impl Window {
             gaps: built,
             layout,
             held,
+            cached_kept: None,
         })
+    }
+
+    /// Bucky: prepaints the cached view `id`, dirty only because views nested
+    /// in it are, from last frame around them, as [`Window::splice_layout`]
+    /// and [`Window::splice_prepaint`] draw a view that is not cached.
+    ///
+    /// A cached view lays its content out as a root of its own while it is
+    /// prepainted, so its gaps are laid out again here, at the nodes they
+    /// had, and that root is computed again if one of them asked for another
+    /// layout. Its prepaint and paint are then copied around them. It is
+    /// built after all if anything it read itself changed the way that draws
+    /// a cached view again (see [`App::notified_dependencies_changed`]), it
+    /// is drawn elsewhere or under anything else, a gap asks for another
+    /// node, or its own nodes come out of layout differently.
+    pub(crate) fn splice_cached(
+        &mut self,
+        id: &GlobalElementId,
+        bounds: Bounds<Pixels>,
+        layout: Option<Rc<RetainedLayout>>,
+        handle: &RebuildHandle,
+        cached_style: Option<&StyleRefinement>,
+        cx: &mut App,
+    ) -> Option<ViewPrepaint> {
+        fn refuse(why: std::fmt::Arguments<'_>) -> Option<ViewPrepaint> {
+            crate::bucky_trace::layer(format_args!("splice cached none {why}"));
+            None
+        }
+        if self.refreshing
+            || cx.has_active_drag()
+            || crate::fast::a11y::stale(&self.a11y)
+            || self.is_inspector_picking(cx)
+            || self.retained_state.dirty_subtrees.contains(id)
+            || self.next_frame.retained.by_id.contains_key(id)
+            || crate::fast::layers::paint::inside_layer(self)
+        {
+            return refuse(format_args!("frame"));
+        }
+        let entity = view_entity(id)?;
+        let name = crate::bucky_trace::name_of(entity);
+        if self.retained_state.notified_entities.contains(&entity) {
+            return refuse(format_args!("notified {name}"));
+        }
+        let Some(previous) = self.rendered_frame.retained.find(id) else {
+            return refuse(format_args!("find {name}"));
+        };
+        if !self.retained_context_matches(previous, bounds) {
+            return refuse(format_args!("context {name}"));
+        }
+        let records = &self.rendered_frame.retained.records;
+        let record = &records[previous];
+        let Some(root) = record.cached_root else {
+            return refuse(format_args!("root {name}"));
+        };
+        if record
+            .layout
+            .as_ref()
+            .is_some_and(|layout| layout.rem_size != self.rem_size())
+            || cx.notified_dependencies_changed(&record.own_dependencies)
+            || crate::fast::layers::invalidate::offset_read_changed(self, &record.own_dependencies)
+            || !self.hovers_unchanged(&record.own_hovers)
+        {
+            return refuse(format_args!("own {name}"));
+        }
+
+        // The outermost dirty views nested in it, as in `splice_layout`.
+        let mut gaps = Vec::new();
+        let mut index = previous + 1;
+        while index <= previous + record.nested {
+            let nested = &records[index];
+            if view_entity(&nested.id).is_some_and(|entity| self.dirty_views.contains(&entity)) {
+                if nested.rebuild.is_none()
+                    || nested.layout.is_none()
+                    || !matches!(nested.paint, PaintStatus::Painted { .. })
+                {
+                    return refuse(format_args!("gap {name}"));
+                }
+                if !self
+                    .layout_engine
+                    .as_ref()
+                    .unwrap()
+                    .layout_reaches(root, nested.layout.as_ref().unwrap().root)
+                {
+                    return refuse(format_args!("reach {name}"));
+                }
+                gaps.push(index);
+            }
+            index += nested.nested + 1;
+        }
+        if gaps.is_empty() {
+            return refuse(format_args!("no gaps {name}"));
+        }
+        let mut deferred_cursor = record.prepaint_range.start.deferred_draws_index;
+        for &gap in &gaps {
+            let range = &records[gap].prepaint_range;
+            if deferred_cursor != range.start.deferred_draws_index {
+                return refuse(format_args!("deferred {name}"));
+            }
+            deferred_cursor = range.end.deferred_draws_index;
+        }
+        if deferred_cursor != record.prepaint_range.end.deferred_draws_index {
+            return refuse(format_args!("deferred {name}"));
+        }
+
+        // Its content was laid out and prepainted while it was prepainted, so
+        // its nodes are the ones its prepaint claimed: the gaps' are theirs,
+        // those they asked for and those their prepaint claimed, in that
+        // order, as they were claimed.
+        let gap_keys: Vec<&[u64]> = gaps
+            .iter()
+            .map(|&gap| records[gap].layout.as_ref().unwrap().keys.as_slice())
+            .chain(gaps.iter().map(|&gap| &*records[gap].layout_keys))
+            .collect();
+        let kept = kept_keys(
+            &record.layout_keys,
+            gap_keys.iter().copied(),
+            &mut self.retained_state.splice_keys,
+        );
+        drop(gap_keys);
+        let dependencies = record.dependencies.clone();
+        let engine = self.layout_engine.as_mut().unwrap();
+        let transient_before = engine.transient_count();
+        if !engine.try_keep_retained(&kept) {
+            return refuse(format_args!("keep {name}"));
+        }
+
+        let mut built = Vec::with_capacity(gaps.len());
+        let mut unchanged = true;
+        let mut same_roots = true;
+        for gap in gaps {
+            let Some((gap, gap_layout)) = self.lay_out_gap(gap, cx) else {
+                same_roots = false;
+                break;
+            };
+            built.push(gap);
+            match gap_layout {
+                GapLayout::Unchanged => {}
+                GapLayout::Changed => unchanged = false,
+                GapLayout::NewRoot => {
+                    same_roots = false;
+                    break;
+                }
+            }
+        }
+        let give_up = |window: &mut Window, built: Vec<Gap>, why: &str| {
+            window.layout_engine.as_mut().unwrap().release_kept(&kept);
+            window.stash_gaps(built);
+            refuse(format_args!("{why} {name}"))
+        };
+        if !same_roots {
+            return give_up(self, built, "new root");
+        }
+        if self.layout_engine.as_ref().unwrap().transient_count() != transient_before {
+            return give_up(self, built, "transient");
+        }
+        if !unchanged {
+            let held = self.layout_engine.as_ref().unwrap().retained_layouts(&kept);
+            self.compute_layout(root, bounds.size.into(), cx);
+            if !self
+                .layout_engine
+                .as_ref()
+                .unwrap()
+                .layouts_unchanged(&held)
+            {
+                return give_up(self, built, "layout");
+            }
+        }
+
+        cx.replay_dependencies(&dependencies);
+        let parent_layout_key = layout.as_ref().and_then(|layout| layout.parent_layout_key);
+        crate::bucky_trace::layer(format_args!("splice cached ok {name}"));
+        let prepaint = self.splice_prepaint(
+            id,
+            Splice {
+                previous,
+                gaps: built,
+                layout,
+                held: Vec::new(),
+                cached_kept: Some(kept.clone()),
+            },
+            cx,
+        );
+        if let ViewPrepaint::Spliced(spliced) = &prepaint {
+            let rebuild = self.rebuild_here(handle, cached_style, parent_layout_key);
+            self.next_frame.retained.records[spliced.index].rebuild = rebuild.map(Rc::new);
+        }
+        Some(prepaint)
     }
 
     /// Whether the view `splice` draws around its gaps came out of this
@@ -750,19 +940,24 @@ impl Window {
             previous,
             mut gaps,
             layout,
+            cached_kept,
             ..
         } = splice;
+        let cached = cached_kept.is_some();
         let writes_now = cx.entities.write_generation();
         let source = &self.rendered_frame.retained;
         let record = &source.records[previous];
         let prepaint_range = record.prepaint_range.clone();
         let last = previous + record.nested;
-        let kept_layout_keys = kept_keys(
-            &record.layout_keys,
-            gaps.iter()
-                .map(|gap| &*source.records[gap.record].layout_keys),
-            &mut self.retained_state.splice_keys,
-        );
+        let kept_layout_keys = match cached_kept {
+            Some(kept) => kept,
+            None => kept_keys(
+                &record.layout_keys,
+                gaps.iter()
+                    .map(|gap| &*source.records[gap.record].layout_keys),
+                &mut self.retained_state.splice_keys,
+            ),
+        };
         let mut own = copy_record(record, prepaint_range.clone(), 0);
         own.layout = layout;
         // Painted by `splice_paint`, if at all.
@@ -870,6 +1065,11 @@ impl Window {
             .dependencies
             .written_up_to(writes_now);
         for gap in &gaps {
+            // A cached view's content is laid out in its prepaint: the nodes
+            // its gaps asked for this frame are its own as well.
+            if cached {
+                layout_keys.extend(gap.claimed.iter().copied());
+            }
             let gap_id = &self.rendered_frame.retained.records[gap.record].id;
             if let Some(&gap_index) = target.by_id.get(gap_id) {
                 let gap_record = &target.records[gap_index];
@@ -1113,6 +1313,7 @@ fn copy_record(
         layout_keys: record.layout_keys.clone(),
         layout: record.layout.clone(),
         rebuild: record.rebuild.clone(),
+        cached_root: record.cached_root,
     }
 }
 

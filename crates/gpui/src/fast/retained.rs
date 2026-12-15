@@ -121,6 +121,11 @@ pub(crate) struct RetainedSubtree {
     /// How to build this subtree again on its own, where it was, when the
     /// subtree around it is drawn from last frame.
     pub(crate) rebuild: Option<Rc<Rebuild>>,
+    /// Bucky: for a cached view, the node its content was laid out at as a
+    /// root of its own while it was prepainted. A cached view dirty only
+    /// because views nested in it are is drawn again around them at it. See
+    /// [`Window::splice_cached`].
+    pub(crate) cached_root: Option<LayoutId>,
 }
 
 impl RetainedSubtree {
@@ -818,6 +823,7 @@ impl Window {
                 layout_keys: record.layout_keys.clone(),
                 layout: record.layout.clone(),
                 rebuild: record.rebuild.clone(),
+                cached_root: record.cached_root,
             });
         }
         anchor
@@ -921,6 +927,7 @@ impl Window {
                 layout_keys: Rc::new([]),
                 layout: None,
                 rebuild: None,
+                cached_root: None,
             });
             retained.open.push(index);
             index
@@ -1679,12 +1686,27 @@ impl<V: View> ViewElement<V> {
                         record.rebuild = rebuild.map(Rc::new);
                         return ViewPrepaint::Reused(index);
                     }
+                    // Bucky: dirty only because views nested in it are, it is
+                    // drawn again around them, as a view that is not cached is.
+                    if window.dirty_views.contains(&entity_id)
+                        && let Some(prepaint) = window.splice_cached(
+                            global_id,
+                            bounds,
+                            layout.clone(),
+                            &self.rebuild,
+                            self.cached_style.as_ref(),
+                            cx,
+                        )
+                    {
+                        return prepaint;
+                    }
                     let start = note_rendering(window, cx, entity_id);
                     let recording = window.begin_retained(global_id, cx);
                     let mut element =
                         crate::view::render_view(self.view.take().unwrap(), window, cx);
                     note_rendered(window, cx, entity_id, start);
                     let render = recording.rendered(cx);
+                    let content_root = element.request_layout(window, cx);
                     element.layout_as_root(bounds.size.into(), window, cx);
                     element.prepaint_at(bounds.origin, window, cx);
                     // Kept so that the view can be built again on its own
@@ -1704,8 +1726,9 @@ impl<V: View> ViewElement<V> {
                         cx,
                     );
                     if let Some(index) = record {
-                        window.next_frame.retained.records[index].render_dependencies =
-                            Some(render);
+                        let record = &mut window.next_frame.retained.records[index];
+                        record.render_dependencies = Some(render);
+                        record.cached_root = Some(content_root);
                     }
                     ViewPrepaint::Built { element, record }
                 }
