@@ -94,15 +94,14 @@ impl LineLayout {
             }
         }
 
-        if self.len == 1 {
-            if x > self.width / 2. {
-                return 1;
-            } else {
-                return 0;
-            }
+        // Bucky: the last glyph has no neighbour on its right: choose between
+        // its start and the line's end by the width, or the left half of the
+        // last cell gives the position after it (as in vendor/gpui-pre).
+        if x - prev_x <= self.width - x {
+            prev_index
+        } else {
+            self.len
         }
-
-        self.len
     }
 
     /// The x position of the character at the given index

@@ -371,3 +371,41 @@ fn translate_transformation(matrix: &mut TransformationMatrix, delta: Point<Scal
     matrix.translation[0] += dx - (r[0][0] * dx + r[0][1] * dy);
     matrix.translation[1] += dy - (r[1][0] * dx + r[1][1] * dy);
 }
+
+/// Bucky: the quads `scene` draws, in window space, as upstream's scene
+/// holds them: its own, those of the rounded clip groups it nests (see
+/// `fast::rounded_clip_scene`) and those of the scroll layers it composites,
+/// each clipped to its layer's viewport too.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn painted_quads(scene: &Scene) -> Vec<crate::Quad> {
+    let mut quads = scene.quads.clone();
+    for frame in &scene.layers.frames {
+        if frame.tile_size == 0 {
+            // A rounded clip group, or its geometry, which draws nothing.
+            if let Some(group) = frame.content.scene() {
+                quads.extend(painted_quads(group));
+            }
+            continue;
+        }
+        let texture = layer_tile_texture_id(frame.key);
+        let Some((sprite, coord)) = scene.polychrome_sprites.iter().find_map(|sprite| {
+            decode_layer_tile(sprite.tile.texture_id, sprite.tile.tile_id)
+                .filter(|_| sprite.tile.texture_id == texture)
+                .map(|(_, coord)| (sprite, coord))
+        }) else {
+            continue;
+        };
+        let translation = sprite.bounds.origin - frame.tile_bounds(coord).origin;
+        let viewport = sprite.content_mask.bounds;
+        for operation in frame.content.operations() {
+            if let PaintOperation::Primitive(Primitive::Quad(quad)) = operation {
+                let mut quad = quad.clone();
+                quad.bounds = translate_bounds(quad.bounds, translation);
+                quad.content_mask.bounds =
+                    translate_bounds(quad.content_mask.bounds, translation).intersect(&viewport);
+                quads.push(quad);
+            }
+        }
+    }
+    quads
+}
