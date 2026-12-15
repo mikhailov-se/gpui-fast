@@ -83,3 +83,9 @@ Apache-2.0 исходника сохранена. Подробности — `do
 В 0.1.23 `App::open_window` возвращает задачу (zed#66285). Bucky открывает окна синхронно в сотнях мест (диалоги,
 дочерние окна, тесты), поэтому `App::open_window` и `AsyncApp::open_window` снова открывают окно сразу и возвращают
 `Result`, как в 0.1.13; асинхронный вариант upstream — `App::open_window_async`.
+
+## Пустая фича для Kit 0.9 (16.12)
+
+`windows-manifest-provided-by-host = []` в `Cargo.toml`: Kit 0.9 включает её у `gpui-fast`, а в 0.1.23 она у
+`gpui-fast-platform` (манифест Windows). Bucky собирается под macOS; так Kit и `gpui-kit-assets` из реестра подходят
+без правок манифестов.

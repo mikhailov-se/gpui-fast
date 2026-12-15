@@ -22,6 +22,8 @@ workspace = true
 
 [features]
 default = ["font-kit", "wayland", "x11"]
+# Bucky: Kit 0.9 включает её у gpui-fast; в 0.1.23 она переехала в gpui-fast-platform (только Windows).
+windows-manifest-provided-by-host = []
 test-support = [
     "headless-renderer",
     "bench_metrics?/test-support",
