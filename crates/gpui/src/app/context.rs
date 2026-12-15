@@ -219,6 +219,14 @@ impl<'a, T: 'static> Context<'a, T> {
         self.app.notify(self.entity_state.entity_id);
     }
 
+    /// Bucky: draw this entity's view again without telling the views that
+    /// read it that it changed. See [`crate::fast::dependencies::notify_redraw`].
+    #[track_caller]
+    pub fn notify_redraw(&mut self) {
+        crate::bucky_trace::event("notify_redraw", std::any::type_name::<T>(), std::panic::Location::caller());
+        crate::fast::dependencies::notify_redraw(self.app, self.entity_state.entity_id);
+    }
+
     /// Spawn the future returned by the given function.
     /// The function is provided a weak handle to the entity owned by this context and a context that can be held across await points.
     /// The returned task must be held or detached.

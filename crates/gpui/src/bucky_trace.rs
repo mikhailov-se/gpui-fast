@@ -120,3 +120,17 @@ pub(crate) fn layer(what: std::fmt::Arguments<'_>) {
         eprintln!("FASTTRACE layer {what}");
     }
 }
+
+/// Чтение сущности (или смещения прокрутки) во время записи зависимостей вида — при `GPUI_FAST_TRACE_READ=<части
+/// имени типа через запятую, `offset` — смещения прокрутки>`: показывает, какая строка подписала вид на сущность.
+#[track_caller]
+pub(crate) fn read(name: &str, at: &std::panic::Location<'_>) {
+    static FILTER: OnceLock<Option<String>> = OnceLock::new();
+    let filter = FILTER.get_or_init(|| std::env::var("GPUI_FAST_TRACE_READ").ok().filter(|f| !f.is_empty()));
+    if let Some(filter) = filter
+        && enabled()
+        && filter.split(',').any(|part| name.contains(part))
+    {
+        eprintln!("FASTTRACE read {name} {}:{}", at.file(), at.line());
+    }
+}

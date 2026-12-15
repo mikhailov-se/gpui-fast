@@ -3179,6 +3179,10 @@ impl App {
     /// Tell GPUI that an entity has changed and observers of it should be notified.
     pub fn notify(&mut self, entity_id: EntityId) {
         crate::fast::dependencies::note_notify(&mut self.entities, entity_id);
+        self.invalidate_windows_of(entity_id);
+    }
+
+    pub(crate) fn invalidate_windows_of(&mut self, entity_id: EntityId) {
         let window_invalidators = mem::take(
             self.window_invalidators_by_entity
                 .entry(entity_id)

@@ -27,3 +27,14 @@ Apache-2.0 исходника сохранена. Подробности — `do
   переходят к перестраиваемому виду (`stash_gaps`).
 - `Splice::cached_kept`: `splice_prepaint` берёт ключи кешируемого вида из него и добавляет к ним узлы, которые дыры
   заняли раскладкой в этом кадре.
+
+## Перерисовка вида без изменения сущности; места чтений в трассе (15.12)
+
+- `Context::notify_redraw` (`fast/dependencies.rs::notify_redraw`, `App::invalidate_windows_of` — хвост `App::notify`):
+  вид сущности рисуется заново, как от `notify`, но читатели сущности не считают её изменённой. Для состояния, которое
+  рисует только этот вид, — смещения прокрутки в `ScrollHandle`: читатели смещения следуют за версией ручки. Новый
+  публичный API — отступление от правил upstream, нужен Kit (`InputBaseState::update_scroll_offset`).
+- `GPUI_FAST_TRACE_READ=<части имени типа через запятую, offset>` (вместе с `GPUI_FAST_TRACE=1`): каждое чтение
+  такой сущности (`Entity::read`, `EntityMap::read` — `#[track_caller]`) или смещения (`ScrollHandle::offset`,
+  `max_offset`, `note_offset_read`) во время записи зависимостей вида печатается с местом вызова:
+  `FASTTRACE read <тип> <файл>:<строка>`.
