@@ -1098,11 +1098,23 @@ impl Window {
         if !dependencies.shares_entities_with(previous_dependencies) {
             dependencies = dependencies.without_released_entities(cx);
         }
+        // Bucky: what the view read itself was checked as well, so it is up
+        // to date too; and what the gaps wrote as they were built again is
+        // part of drawing the view, as it is when the view is built whole: a
+        // nested input writing its own state while it is drawn does not make
+        // the view around it, which reads that state, changed next frame.
+        let writes_end = cx.entities.write_generation();
+        let own_dependencies = self.rendered_frame.retained.records[previous]
+            .own_dependencies
+            .written_up_to(writes_now)
+            .with_own_writes(writes_now, writes_end);
+        let dependencies = dependencies.with_own_writes(writes_now, writes_end);
         let record = &mut target.records[index];
         record.prepaint_range = start..end;
         record.nested = nested;
         record.layout_keys = layout_keys.into();
         record.dependencies = dependencies;
+        record.own_dependencies = own_dependencies;
 
         ViewPrepaint::Spliced(SplicedPrepaint {
             previous,
@@ -1240,6 +1252,7 @@ impl Window {
             .open_paints
             .push(OpenPaint { nested: Vec::new() });
         let hovers_start = self.retained_state.hover_dependencies.len();
+        let writes_start = cx.entities.write_generation();
         let start = self.paint_index();
         let mut segments: Vec<(PaintIndex, PaintIndex)> = Vec::with_capacity(gaps.len() + 1);
         let mut cursor = paint_range.start.clone();
@@ -1302,10 +1315,19 @@ impl Window {
         hovers.extend_from_slice(&own_hovers);
         hovers.extend_from_slice(&copied_hovers);
         hovers.extend_from_slice(gap_hovers);
+        // Bucky: what the gaps wrote as they were painted is the view's own, as
+        // its paint's writes are when it is built whole.
+        let writes_end = cx.entities.write_generation();
         let record = &mut self.next_frame.retained.records[*index];
         record.paint_range = start..end;
         record.paint = PaintStatus::Painted { source: None };
         record.hover_dependencies = hovers.into();
+        record.dependencies = record
+            .dependencies
+            .with_own_writes(writes_start, writes_end);
+        record.own_dependencies = record
+            .own_dependencies
+            .with_own_writes(writes_start, writes_end);
         self.retained_state.open_paints.pop();
         self.retained_state.subtree_stack.pop();
 

@@ -584,6 +584,15 @@ impl<T: 'static> Entity<T> {
         cx.read_entity(self, f)
     }
 
+    /// Bucky: updates the entity to ask it something, as a view asks a view
+    /// it draws a part of to build that part: unlike [`Entity::update`], this
+    /// does not count as changing what the entity holds, unless it notifies
+    /// while it is asked. See [`crate::fast::dependencies::query`].
+    #[inline]
+    pub fn query<R>(&self, cx: &mut App, f: impl FnOnce(&mut T, &mut Context<T>) -> R) -> R {
+        crate::fast::dependencies::query(self, cx, f)
+    }
+
     /// Updates the entity referenced by this handle with the given function.
     #[inline]
     #[track_caller]
