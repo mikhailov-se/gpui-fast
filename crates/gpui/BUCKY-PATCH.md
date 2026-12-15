@@ -72,3 +72,13 @@ Apache-2.0 исходника сохранена. Подробности — `do
 - `LineLayout::closest_index_for_x`: у последнего глифа справа нет соседа — выбор между его началом и концом строки
   по ширине (перенос правки `vendor/gpui-pre` 306ab279a); иначе щелчок в левую половину последней клетки ставил
   курсор после неё.
+
+## Тестовые API из патчей gpui-pre: доступность, цвета глифов, контуры (15.12)
+
+- `TestWindow`: `a11y_init` и `a11y_tree_update` сохраняют обратные вызовы адаптера и последнее обновление дерева;
+  `VisualTestContext::simulate_accessibility_activation` и `accessibility_tree_update` — как в `vendor/gpui-pre`
+  13f4ac946.
+- `Window::capture_glyph_colors`: перерисовывает окно целиком и собирает цвета глифов внутри границ. Цвет снимается в
+  обоих путях отрисовки глифа: `paint_glyph` и `paint_glyph_in_run` (`fast::glyphs`, им рисуются строки текста).
+- `Window::painted_paths` (`fast::layers::scene::painted_paths`): контуры сцены вместе с группами скруглённой обрезки и
+  слоями прокрутки, как `painted_quads`.

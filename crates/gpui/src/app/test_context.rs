@@ -1020,6 +1020,17 @@ impl VisualTestContext {
         })
     }
 
+    /// Bucky: the most recent rendered update sent to the test window's
+    /// accessibility client.
+    pub fn accessibility_tree_update(&self) -> Option<accesskit::TreeUpdate> {
+        self.cx
+            .test_window(self.window)
+            .0
+            .lock()
+            .a11y_update
+            .clone()
+    }
+
     /// Simulates the user resizing the window to the new size.
     pub fn simulate_resize(&self, size: Size<Pixels>) {
         self.simulate_window_resize(self.window, size)

@@ -163,6 +163,8 @@ impl Window {
         self.invalidator.debug_assert_paint();
 
         let element_opacity = self.element_opacity();
+        #[cfg(any(test, feature = "test-support"))]
+        self.capture_glyph_color(origin, color, element_opacity);
         let scale_factor = self.scale_factor();
         let glyph_origin = origin.scale(scale_factor);
 

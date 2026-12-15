@@ -1636,6 +1636,10 @@ pub struct Window {
     /// Bucky: the window is a test platform's window, drawn by tests.
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) test_window: bool,
+    /// Bucky: while set, the colours of glyphs painted inside the bounds
+    /// (see [`Self::capture_glyph_colors`]).
+    #[cfg(any(test, feature = "test-support"))]
+    glyph_color_capture: Option<(Bounds<Pixels>, Vec<Hsla>)>,
     pub(crate) dirty_views: FxHashSet<EntityId>,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
@@ -2852,6 +2856,8 @@ impl Window {
             test_animation_views: RefCell::default(),
             #[cfg(any(test, feature = "test-support"))]
             test_window,
+            #[cfg(any(test, feature = "test-support"))]
+            glyph_color_capture: None,
             next_hitbox_id: HitboxId(0),
             native_views: Vec::new(),
             next_native_view_id: 0,
@@ -3687,6 +3693,38 @@ impl Window {
         // Bucky: with what Fast keeps apart from the frame's scene's quads:
         // rounded clip groups and scroll layers.
         crate::fast::layers::scene::painted_quads(&self.rendered_frame.scene)
+    }
+
+    /// Bucky: redraws the whole window and collects the colours passed to
+    /// the glyph painter at visible baselines inside `bounds`. Works with test
+    /// text systems that skip rasterization (from vendor/gpui-pre).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn capture_glyph_colors(&mut self, bounds: Bounds<Pixels>, cx: &mut App) -> Vec<Hsla> {
+        self.glyph_color_capture = Some((bounds, Vec::new()));
+        self.refresh();
+        self.draw(cx).clear(cx);
+        self.glyph_color_capture.take().unwrap().1
+    }
+
+    /// Bucky: notes the colour of a glyph painted at `origin` while
+    /// [`Self::capture_glyph_colors`] runs.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn capture_glyph_color(&mut self, origin: Point<Pixels>, color: Hsla, opacity: f32) {
+        if self.glyph_color_capture.is_some() && self.content_mask().bounds.contains(&origin) {
+            if let Some((bounds, colors)) = &mut self.glyph_color_capture {
+                if bounds.contains(&origin) {
+                    colors.push(color.opacity(opacity));
+                }
+            }
+        }
+    }
+
+    /// Bucky: the filled and stroked paths of the rendered scene, with what
+    /// Fast keeps apart from it (see [`Self::painted_quads`]), for output
+    /// assertions without rasterization (from vendor/gpui-pre).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_paths(&self) -> Vec<crate::Path<ScaledPixels>> {
+        crate::fast::layers::scene::painted_paths(&self.rendered_frame.scene)
     }
 
     /// Returns the underlines in the most recently rendered frame's scene.
@@ -5936,6 +5974,8 @@ impl Window {
             state.dilation = self.text_system().glyph_dilation_for_color(color);
             state.color = color.opacity(self.element_opacity);
         }
+        #[cfg(any(test, feature = "test-support"))]
+        self.capture_glyph_color(origin, color, self.element_opacity);
         let scale_factor = self.scale_factor;
         let glyph_origin = origin.scale(scale_factor);
 
