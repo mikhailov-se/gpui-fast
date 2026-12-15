@@ -19,6 +19,10 @@ use std::{
 };
 
 pub(crate) struct TestWindowState {
+    /// Bucky: the accessibility adapter's callbacks and the latest tree
+    /// update sent to it (from vendor/gpui-pre 13f4ac946).
+    pub(crate) a11y_callbacks: Option<crate::A11yCallbacks>,
+    pub(crate) a11y_update: Option<accesskit::TreeUpdate>,
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) handle: AnyWindowHandle,
     display: Rc<dyn PlatformDisplay>,
@@ -95,6 +99,8 @@ impl TestWindow {
             None => Arc::new(HeadlessAtlas::default()),
         };
         Self(Rc::new(Mutex::new(TestWindowState {
+            a11y_callbacks: None,
+            a11y_update: None,
             bounds: params.bounds,
             display,
             platform,
@@ -315,6 +321,14 @@ impl TestWindow {
 }
 
 impl PlatformWindow for TestWindow {
+    fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
+        self.0.lock().a11y_callbacks = Some(callbacks);
+    }
+
+    fn a11y_tree_update(&self, update: accesskit::TreeUpdate) {
+        self.0.lock().a11y_update = Some(update);
+    }
+
     fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
         let state = self.0.lock();
         state

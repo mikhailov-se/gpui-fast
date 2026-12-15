@@ -409,3 +409,38 @@ pub(crate) fn painted_quads(scene: &Scene) -> Vec<crate::Quad> {
     }
     quads
 }
+
+/// Bucky: the paths `scene` draws, in window space, as [`painted_quads`]
+/// gathers quads.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn painted_paths(scene: &Scene) -> Vec<crate::Path<ScaledPixels>> {
+    let mut paths = scene.paths.clone();
+    for frame in &scene.layers.frames {
+        if frame.tile_size == 0 {
+            if let Some(group) = frame.content.scene() {
+                paths.extend(painted_paths(group));
+            }
+            continue;
+        }
+        let texture = layer_tile_texture_id(frame.key);
+        let Some((sprite, coord)) = scene.polychrome_sprites.iter().find_map(|sprite| {
+            decode_layer_tile(sprite.tile.texture_id, sprite.tile.tile_id)
+                .filter(|_| sprite.tile.texture_id == texture)
+                .map(|(_, coord)| (sprite, coord))
+        }) else {
+            continue;
+        };
+        let translation = sprite.bounds.origin - frame.tile_bounds(coord).origin;
+        let viewport = sprite.content_mask.bounds;
+        for operation in frame.content.operations() {
+            if let PaintOperation::Primitive(Primitive::Path(path)) = operation {
+                let mut path = translate_primitive(&Primitive::Path(path.clone()), translation);
+                if let Primitive::Path(path) = &mut path {
+                    path.content_mask.bounds = path.content_mask.bounds.intersect(&viewport);
+                    paths.push(path.clone());
+                }
+            }
+        }
+    }
+    paths
+}

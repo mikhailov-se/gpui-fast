@@ -1015,6 +1015,29 @@ impl VisualTestContext {
         })
     }
 
+    /// Bucky: connect a test accessibility client, requesting the initial
+    /// tree like a platform adapter (from vendor/gpui-pre 13f4ac946).
+    pub fn simulate_accessibility_activation(&self) {
+        let window = self.cx.test_window(self.window);
+        let state = window.0.lock();
+        let callbacks = state
+            .a11y_callbacks
+            .as_ref()
+            .expect("accessibility disabled");
+        (callbacks.activation)().expect("initial accessibility tree");
+    }
+
+    /// Bucky: the most recent rendered update sent to the test window's
+    /// accessibility client.
+    pub fn accessibility_tree_update(&self) -> Option<accesskit::TreeUpdate> {
+        self.cx
+            .test_window(self.window)
+            .0
+            .lock()
+            .a11y_update
+            .clone()
+    }
+
     /// Simulates the user resizing the window to the new size.
     pub fn simulate_resize(&self, size: Size<Pixels>) {
         self.simulate_window_resize(self.window, size)
