@@ -220,6 +220,10 @@ pub(crate) struct Splice {
     /// layout the same for it to be drawn around the gap. See
     /// [`Window::splice_layout_holds`].
     held: Vec<(LayoutId, taffy::Layout)>,
+    /// Bucky: for a cached view drawn around views that are not cached, the
+    /// layout nodes it keeps, taken by [`Window::splice_cached`] before its
+    /// gaps were laid out again.
+    cached_kept: Option<Vec<u64>>,
 }
 
 impl Splice {
@@ -631,6 +635,7 @@ impl Window {
             gaps: built,
             layout,
             held,
+            cached_kept: None,
         })
     }
 
@@ -657,48 +662,17 @@ impl Window {
             || self.next_frame.retained.by_id.contains_key(id)
             || crate::fast::layers::paint::inside_layer(self)
         {
-            {
-                crate::bucky_trace::layer(format_args!(
-                    "splice cached none #1 {}",
-                    crate::bucky_trace::name_of(
-                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
-                    )
-                ));
-                return None;
-            }
+            return refuse_cached(format_args!("frame"));
         }
-        let Some(entity) = view_entity(id) else {
-            crate::bucky_trace::layer(format_args!("splice cached none entity"));
-            return None;
-        };
+        let entity = view_entity(id)?;
         if self.retained_state.notified_entities.contains(&entity) {
-            {
-                crate::bucky_trace::layer(format_args!(
-                    "splice cached none #2 {}",
-                    crate::bucky_trace::name_of(
-                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
-                    )
-                ));
-                return None;
-            }
+            return refuse_cached(format_args!("notified {}", name_of(entity)));
         }
         let Some(previous) = self.rendered_frame.retained.find(id) else {
-            crate::bucky_trace::layer(format_args!(
-                "splice cached none find {}",
-                crate::bucky_trace::name_of(entity)
-            ));
-            return None;
+            return refuse_cached(format_args!("find {}", name_of(entity)));
         };
         if !self.retained_context_matches(previous, bounds) {
-            {
-                crate::bucky_trace::layer(format_args!(
-                    "splice cached none #3 {}",
-                    crate::bucky_trace::name_of(
-                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
-                    )
-                ));
-                return None;
-            }
+            return refuse_cached(format_args!("context {}", name_of(entity)));
         }
         let records = &self.rendered_frame.retained.records;
         let record = &records[previous];
@@ -706,52 +680,38 @@ impl Window {
             || cx.notified_dependencies_changed(&record.own_dependencies)
             || !self.hovers_unchanged(&record.own_hovers)
         {
-            {
-                crate::bucky_trace::layer(format_args!(
-                    "splice cached none #4 {}",
-                    crate::bucky_trace::name_of(
-                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
-                    )
-                ));
-                return None;
-            }
+            return refuse_cached(format_args!("own {}", name_of(entity)));
         }
 
+        // Bucky: as upstream, around cached views nested in it; and around
+        // any other views nested in it that can be built again on their own,
+        // laid out again at their nodes under the root its content was laid
+        // out at (`cached_root`), as `splice_layout` does in the layout walk.
         let mut gaps = Vec::new();
+        let mut all_cached = true;
         let mut index = previous + 1;
         while index <= previous + record.nested {
             let nested = &records[index];
             if self.nested_record_needs_rebuild(nested, true, cx) {
+                if nested.rebuild.is_none()
+                    || nested.layout.is_none()
+                    || !matches!(nested.paint, PaintStatus::Painted { .. })
+                {
+                    return refuse_cached(format_args!("gap {}", name_of(entity)));
+                }
                 if !nested
                     .rebuild
                     .as_ref()
                     .is_some_and(|rebuild| rebuild.is_cached())
-                    || !matches!(nested.paint, PaintStatus::Painted { .. })
                 {
-                    {
-                        crate::bucky_trace::layer(format_args!(
-                            "splice cached none #5 {}",
-                            crate::bucky_trace::name_of(
-                                view_entity(id).unwrap_or(crate::EntityId::from(0u64))
-                            )
-                        ));
-                        return None;
-                    }
+                    all_cached = false;
                 }
                 gaps.push(index);
             }
             index += nested.nested + 1;
         }
         if gaps.is_empty() {
-            {
-                crate::bucky_trace::layer(format_args!(
-                    "splice cached none #6 {}",
-                    crate::bucky_trace::name_of(
-                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
-                    )
-                ));
-                return None;
-            }
+            return refuse_cached(format_args!("no gaps {}", name_of(entity)));
         }
         // As in `splice_layout`: deferred draws outside the gaps could replay
         // a dirty view.
@@ -759,51 +719,127 @@ impl Window {
         for &gap in &gaps {
             let range = &records[gap].prepaint_range;
             if deferred_cursor != range.start.deferred_draws_index {
-                {
-                    crate::bucky_trace::layer(format_args!(
-                        "splice cached none #7 {}",
-                        crate::bucky_trace::name_of(
-                            view_entity(id).unwrap_or(crate::EntityId::from(0u64))
-                        )
-                    ));
-                    return None;
-                }
+                return refuse_cached(format_args!("deferred {}", name_of(entity)));
             }
             deferred_cursor = range.end.deferred_draws_index;
         }
         if deferred_cursor != record.prepaint_range.end.deferred_draws_index {
-            {
-                crate::bucky_trace::layer(format_args!(
-                    "splice cached none #8 {}",
-                    crate::bucky_trace::name_of(
-                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
-                    )
-                ));
-                return None;
-            }
+            return refuse_cached(format_args!("deferred {}", name_of(entity)));
         }
 
         let entity_updates = cx.entities.access_log.update_generation();
-        let gaps = gaps
-            .into_iter()
-            .map(|gap| self.cached_gap(gap, cx))
-            .collect::<Option<Vec<_>>>();
-        let Some(gaps) = gaps else {
-            crate::bucky_trace::layer(format_args!(
-                "splice cached none gap {}",
-                crate::bucky_trace::name_of(entity)
-            ));
-            return None;
+        if all_cached {
+            let gaps = gaps
+                .into_iter()
+                .map(|gap| self.cached_gap(gap, cx))
+                .collect::<Option<Vec<_>>>();
+            let Some(gaps) = gaps else {
+                return refuse_cached(format_args!("cached gap {}", name_of(entity)));
+            };
+            // As in `splice_layout`: keep the reused parts' reads in the window's
+            // entity subscriptions and in any enclosing dependency recording.
+            cx.replay_dependencies(&self.rendered_frame.retained.records[previous].dependencies);
+            crate::bucky_trace::layer(format_args!("splice cached ok {}", name_of(entity)));
+            return Some(Splice {
+                previous,
+                entity_updates,
+                gaps,
+                layout,
+                held: Vec::new(),
+                cached_kept: None,
+            });
+        }
+
+        let Some(root) = record.cached_root else {
+            return refuse_cached(format_args!("root {}", name_of(entity)));
         };
-        // As in `splice_layout`: keep the reused parts' reads in the window's
-        // entity subscriptions and in any enclosing dependency recording.
-        cx.replay_dependencies(&self.rendered_frame.retained.records[previous].dependencies);
+        if record
+            .layout
+            .as_ref()
+            .is_some_and(|layout| layout.rem_size != self.rem_size())
+        {
+            return refuse_cached(format_args!("rem {}", name_of(entity)));
+        }
+        let engine = self.layout_engine.as_ref().unwrap();
+        if gaps
+            .iter()
+            .any(|&gap| !engine.layout_reaches(root, records[gap].layout.as_ref().unwrap().root))
+        {
+            return refuse_cached(format_args!("reach {}", name_of(entity)));
+        }
+        // Its content was laid out and prepainted while it was prepainted, so
+        // its nodes are the ones its prepaint claimed: the gaps' are theirs,
+        // those they asked for and those their prepaint claimed, in that
+        // order, as they were claimed.
+        let gap_keys: Vec<&[u64]> = gaps
+            .iter()
+            .map(|&gap| records[gap].layout.as_ref().unwrap().keys.as_slice())
+            .chain(gaps.iter().map(|&gap| &*records[gap].layout_keys))
+            .collect();
+        let kept = kept_keys(
+            &record.layout_keys,
+            gap_keys.iter().copied(),
+            &mut self.retained_state.splice_keys,
+        );
+        drop(gap_keys);
+        let dependencies = record.dependencies.clone();
+        let engine = self.layout_engine.as_mut().unwrap();
+        let transient_before = engine.transient_count();
+        if !engine.try_keep_retained(&kept) {
+            return refuse_cached(format_args!("keep {}", name_of(entity)));
+        }
+
+        let mut built = Vec::with_capacity(gaps.len());
+        let mut unchanged = true;
+        let mut same_roots = true;
+        for gap in gaps {
+            let Some((gap, gap_layout)) = self.lay_out_gap(gap, cx) else {
+                same_roots = false;
+                break;
+            };
+            built.push(gap);
+            match gap_layout {
+                GapLayout::Unchanged => {}
+                GapLayout::Changed => unchanged = false,
+                GapLayout::NewRoot => {
+                    same_roots = false;
+                    break;
+                }
+            }
+        }
+        let give_up = |window: &mut Window, built: Vec<Gap>, why: &str| {
+            window.layout_engine.as_mut().unwrap().release_kept(&kept);
+            window.stash_gaps(built);
+            refuse_cached(format_args!("{why} {}", name_of(entity)))
+        };
+        if !same_roots {
+            return give_up(self, built, "new root");
+        }
+        if self.layout_engine.as_ref().unwrap().transient_count() != transient_before {
+            return give_up(self, built, "transient");
+        }
+        if !unchanged {
+            let held = self.layout_engine.as_ref().unwrap().retained_layouts(&kept);
+            self.compute_layout(root, bounds.size.into(), cx);
+            if !self
+                .layout_engine
+                .as_ref()
+                .unwrap()
+                .layouts_unchanged(&held)
+            {
+                return give_up(self, built, "layout");
+            }
+        }
+
+        cx.replay_dependencies(&dependencies);
+        crate::bucky_trace::layer(format_args!("splice cached ok gaps {}", name_of(entity)));
         Some(Splice {
             previous,
             entity_updates,
-            gaps,
+            gaps: built,
             layout,
             held: Vec::new(),
+            cached_kept: Some(kept),
         })
     }
 
@@ -1030,19 +1066,24 @@ impl Window {
             mut gaps,
             layout,
             entity_updates,
+            cached_kept,
             ..
         } = splice;
+        let cached = cached_kept.is_some();
         let writes_now = cx.entities.write_generation();
         let source = &self.rendered_frame.retained;
         let record = &source.records[previous];
         let prepaint_range = record.prepaint_range.clone();
         let last = previous + record.nested;
-        let kept_layout_keys = kept_keys(
-            &record.layout_keys,
-            gaps.iter()
-                .map(|gap| &*source.records[gap.record].layout_keys),
-            &mut self.retained_state.splice_keys,
-        );
+        let kept_layout_keys = match cached_kept {
+            Some(kept) => kept,
+            None => kept_keys(
+                &record.layout_keys,
+                gaps.iter()
+                    .map(|gap| &*source.records[gap.record].layout_keys),
+                &mut self.retained_state.splice_keys,
+            ),
+        };
         let mut own = copy_record(record, prepaint_range.clone(), 0);
         own.layout = layout;
         // Painted by `splice_paint`, if at all.
@@ -1169,6 +1210,11 @@ impl Window {
         // Advance only the aggregate; each view keeps its own read checkpoint.
         dependencies.updates = entity_updates;
         for gap in &gaps {
+            // A cached view's content is laid out in its prepaint: the nodes
+            // its gaps asked for this frame are its own as well.
+            if cached {
+                layout_keys.extend(gap.claimed.iter().copied());
+            }
             let gap_id = &self.rendered_frame.retained.records[gap.record].id;
             if let Some(&gap_index) = target.by_id.get(gap_id) {
                 let gap_record = &target.records[gap_index];
@@ -1547,6 +1593,7 @@ fn copy_record(
         layout_keys: record.layout_keys.clone(),
         layout: record.layout.clone(),
         rebuild: record.rebuild.clone(),
+        cached_root: record.cached_root,
     }
 }
 
@@ -1709,4 +1756,17 @@ pub(crate) fn kept_keys<'a>(
         .collect();
     scratch.clear();
     kept
+}
+
+/// Bucky: why `Window::splice_cached` builds a cached view again, for
+/// `GPUI_FAST_TRACE`.
+#[inline]
+fn refuse_cached<T>(why: std::fmt::Arguments<'_>) -> Option<T> {
+    crate::bucky_trace::layer(format_args!("splice cached none {why}"));
+    None
+}
+
+#[inline]
+fn name_of(entity: crate::EntityId) -> &'static str {
+    crate::bucky_trace::name_of(entity)
 }
