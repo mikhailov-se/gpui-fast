@@ -244,6 +244,7 @@ impl App {
 
     /// Stamps a change to the ambient state `T`, as a write to a global.
     pub(crate) fn ambient_changed<T: 'static>(&mut self) {
+        crate::bucky_trace::global_name(TypeId::of::<T>(), std::any::type_name::<T>());
         self.dependencies.global_changed(TypeId::of::<T>());
     }
 
@@ -807,6 +808,7 @@ pub(crate) fn note_update(entities: &mut EntityMap, entity_id: EntityId) {
         log.updated_unnotified.insert(entity_id);
     } else {
         let written_at = log.write_generation.get() + 1;
+        crate::bucky_trace::written(entity_id);
         log.write_generation.set(written_at);
         log.written_at.insert(entity_id, written_at);
     }
@@ -1319,6 +1321,45 @@ impl RenderDependencies {
             updates: self.updates.min(other.updates),
             writes: self.writes.union(&other.writes),
         }
+    }
+}
+
+impl App {
+    /// Bucky: какие из прочитанных сущностей изменились (уведомлены) и какие записаны при отрисовке.
+    pub(crate) fn bucky_explain(
+        &self,
+        dependencies: &RenderDependencies,
+    ) -> (Vec<EntityId>, Vec<EntityId>, Vec<TypeId>, usize) {
+        let log = &self.entities.access_log;
+        let changed = dependencies
+            .entities
+            .iter()
+            .copied()
+            .filter(|entity| log.changed_since(std::slice::from_ref(entity), dependencies.updates, true))
+            .collect();
+        let written = dependencies
+            .entities
+            .iter()
+            .copied()
+            .filter(|entity| log.written_since(std::slice::from_ref(entity), &dependencies.writes))
+            .collect();
+        let globals = dependencies
+            .globals
+            .iter()
+            .copied()
+            .filter(|global| {
+                self.dependencies
+                    .global_changed_at
+                    .get(global)
+                    .is_some_and(|changed_at| *changed_at > dependencies.generation)
+            })
+            .collect();
+        let states = dependencies
+            .states
+            .iter()
+            .filter(|(version, read_at)| version.get() != *read_at)
+            .count();
+        (changed, written, globals, states)
     }
 }
 

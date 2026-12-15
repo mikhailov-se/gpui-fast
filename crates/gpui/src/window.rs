@@ -3098,7 +3098,9 @@ impl Window {
     }
 
     /// Mark the window as dirty, scheduling it to be redrawn on the next frame.
+    #[track_caller]
     pub fn refresh(&mut self) {
+        crate::bucky_trace::event("window_refresh", "", std::panic::Location::caller());
         if self.invalidator.not_drawing() {
             self.refreshing = true;
             self.invalidator.set_dirty(
@@ -4293,6 +4295,7 @@ impl Window {
     /// the contents of the new [`Scene`], use [`Self::present`].
     #[profiling::function]
     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
+        crate::bucky_trace::frame();
         // Drain every draw in profiler builds so a previous frame's
         // first-invalidation timestamp can't be attributed to this one.
         #[cfg(feature = "profiler")]

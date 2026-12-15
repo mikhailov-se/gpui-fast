@@ -181,6 +181,7 @@ impl EntityMap {
 
     #[inline(always)]
     pub(super) fn read<T: 'static>(&self, entity: &Entity<T>) -> &T {
+        crate::bucky_trace::name(entity.entity_id, type_name::<T>());
         self.assert_valid_context(entity);
         self.read_inner(entity.entity_id)
             .and_then(|entity| entity.downcast_ref())
@@ -586,6 +587,7 @@ impl<T: 'static> Entity<T> {
         cx: &mut C,
         update: impl FnOnce(&mut T, &mut Context<T>) -> R,
     ) -> R {
+        crate::bucky_trace::caller(std::panic::Location::caller());
         cx.update_entity(self, update)
     }
 

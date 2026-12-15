@@ -1553,7 +1553,9 @@ impl App {
 
     /// Schedules all windows in the application to be redrawn. This can be called
     /// multiple times in an update cycle and still result in a single redraw.
+    #[track_caller]
     pub fn refresh_windows(&mut self) {
+        crate::bucky_trace::event("refresh_windows", "", std::panic::Location::caller());
         self.pending_effects.push_back(Effect::RefreshWindows);
     }
 
@@ -2810,6 +2812,7 @@ impl App {
     /// Access the global of the given type. Panics if a global for that type has not been assigned.
     #[track_caller]
     pub fn global<G: Global>(&self) -> &G {
+        crate::bucky_trace::global_name(TypeId::of::<G>(), type_name::<G>());
         crate::fast::dependencies::note_global_read(self, TypeId::of::<G>());
         self.globals_by_type
             .get(&TypeId::of::<G>())
@@ -2819,6 +2822,7 @@ impl App {
 
     /// Access the global of the given type if a value has been assigned.
     pub fn try_global<G: Global>(&self) -> Option<&G> {
+        crate::bucky_trace::global_name(TypeId::of::<G>(), type_name::<G>());
         crate::fast::dependencies::note_global_read(self, TypeId::of::<G>());
         self.globals_by_type
             .get(&TypeId::of::<G>())
@@ -2829,6 +2833,7 @@ impl App {
     #[track_caller]
     pub fn global_mut<G: Global>(&mut self) -> &mut G {
         let global_type = TypeId::of::<G>();
+        crate::bucky_trace::global_write(global_type, type_name::<G>(), std::panic::Location::caller());
         self.push_effect(Effect::NotifyGlobalObservers { global_type });
         self.globals_by_type
             .get_mut(&global_type)
@@ -3686,6 +3691,7 @@ impl AppContext for App {
         handle: &Entity<T>,
         update: impl FnOnce(&mut T, &mut Context<T>) -> R,
     ) -> R {
+        crate::bucky_trace::name(handle.entity_id(), std::any::type_name::<T>());
         let mut update = Some(update);
         let mut result = None;
         self.update_entity_erased(handle, type_name::<T>(), &mut |entity, cx| {

@@ -213,7 +213,9 @@ impl<'a, T: 'static> Context<'a, T> {
     }
 
     /// Tell GPUI that this entity has changed and observers of it should be notified.
+    #[track_caller]
     pub fn notify(&mut self) {
+        crate::bucky_trace::event("notify", std::any::type_name::<T>(), std::panic::Location::caller());
         self.app.notify(self.entity_state.entity_id);
     }
 

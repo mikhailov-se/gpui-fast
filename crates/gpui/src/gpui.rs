@@ -10,6 +10,10 @@
 #![allow(clippy::type_complexity)] // Not useful, GPUI makes heavy use of callbacks
 
 pub extern crate accesskit;
+
+/// Bucky: трассировка notify/refresh для пробы GPUI Fast (`GPUI_FAST_TRACE=1`).
+#[doc(hidden)]
+pub mod bucky_trace;
 pub extern crate http_client;
 #[cfg(any(test, feature = "test-support"))]
 pub extern crate proptest;
