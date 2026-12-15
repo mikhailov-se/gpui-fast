@@ -1146,6 +1146,7 @@ impl Window {
                 // for what is only updated. See
                 // `App::notified_dependencies_changed`.
                 if cx.notified_dependencies_changed(&record.own_dependencies) || changed_alone() {
+                    crate::bucky_trace::dirty(self, cx, entity, "cached", changed_alone(), &record.own_dependencies);
                     changed.push(entity);
                 }
                 cached.push(index + record.nested);
@@ -1167,6 +1168,7 @@ impl Window {
             if !cached.is_empty() && !cx.notified_dependencies_changed(&record.own_dependencies) {
                 continue;
             }
+            crate::bucky_trace::dirty(self, cx, entity, if inside_notified { "inside_notified" } else { "view" }, changed_alone(), &record.own_dependencies);
             changed.push(entity);
         }
         // As a notification marks a view and the views around it.

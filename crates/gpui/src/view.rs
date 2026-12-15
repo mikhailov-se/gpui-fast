@@ -185,7 +185,10 @@ mod any_view {
             .view_type_names
             .insert(view.entity_id(), std::any::type_name::<V>());
         crate::fast::dependencies::render_next(&mut cx.entities, view.entity_id());
-        view.update(cx, |view, cx| view.render(window, cx).into_any_element())
+        let started = crate::bucky_trace::start();
+        let element = view.update(cx, |view, cx| view.render(window, cx).into_any_element());
+        crate::bucky_trace::built(std::any::type_name::<V>(), started);
+        element
     }
 }
 
