@@ -750,6 +750,14 @@ impl Window {
             });
         }
 
+        // A deferred draw of a gap, a menu or a popover, is laid out as a
+        // root of its own as it is prepainted, after the cached view's content:
+        // drawn around last frame's layout it could miss it.
+        if record.prepaint_range.start.deferred_draws_index
+            != record.prepaint_range.end.deferred_draws_index
+        {
+            return refuse_cached(format_args!("deferred gaps {}", name_of(entity)));
+        }
         let Some(root) = record.cached_root else {
             return refuse_cached(format_args!("root {}", name_of(entity)));
         };
