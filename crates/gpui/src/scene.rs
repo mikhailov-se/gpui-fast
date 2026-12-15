@@ -1299,6 +1299,18 @@ pub struct PaintedPath {
     pub(crate) paint: PathPaint,
 }
 
+/// Bucky: a painted path as tests see it (see [`Window::painted_paths`](crate::Window::painted_paths)).
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Debug)]
+pub struct PaintedPathSample {
+    /// The bounds of the pixels the path paints, in device pixels.
+    pub bounds: Bounds<ScaledPixels>,
+    /// The mask the path is drawn within.
+    pub content_mask: ContentMask<ScaledPixels>,
+    /// What the path is filled with.
+    pub color: Background,
+}
+
 #[expect(missing_docs)]
 impl PaintedPath {
     /// Bins `path` into tiles, to be filled with `color` within `content_mask`.
@@ -1329,6 +1341,16 @@ impl PaintedPath {
 
     pub(crate) fn order(&self) -> DrawOrder {
         self.order
+    }
+
+    /// Bucky: what tests read of the path, as they read gpui-pre's `Path`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn sample(&self) -> PaintedPathSample {
+        PaintedPathSample {
+            bounds: self.bounds,
+            content_mask: self.paint.content_mask.clone(),
+            color: self.paint.color,
+        }
     }
 
     /// The bounds of the pixels the path paints, in device pixels

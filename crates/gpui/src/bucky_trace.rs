@@ -31,7 +31,7 @@ pub fn built(view: &str, started: Option<std::time::Instant>) {
 }
 
 thread_local! {
-    static NAMES: std::cell::RefCell<collections::FxHashMap<crate::EntityId, &'static str>> = Default::default();
+    static NAMES: std::cell::RefCell<gpui_util::collections::FxHashMap<crate::EntityId, &'static str>> = Default::default();
 }
 
 /// Запомнить тип сущности по id (чтение и `update` знают тип).
@@ -91,7 +91,7 @@ pub(crate) fn dirty(
 }
 
 thread_local! {
-    static GLOBALS: std::cell::RefCell<collections::FxHashMap<std::any::TypeId, &'static str>> = Default::default();
+    static GLOBALS: std::cell::RefCell<gpui_util::collections::FxHashMap<std::any::TypeId, &'static str>> = Default::default();
 }
 
 pub(crate) fn global_name(id: std::any::TypeId, name: &'static str) {

@@ -196,11 +196,12 @@ impl AsyncApp {
     }
 
     /// Open a window with the given options based on the root view returned by the given function.
+    /// Bucky: right away, as in gpui-fast 0.1.13 (see [`App::open_window`]).
     pub fn open_window<V>(
         &self,
         options: crate::WindowOptions,
-        build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
-    ) -> Task<Result<WindowHandle<V>>>
+        build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    ) -> Result<WindowHandle<V>>
     where
         V: 'static + Render,
     {

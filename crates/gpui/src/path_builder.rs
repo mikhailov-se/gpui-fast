@@ -520,7 +520,74 @@ impl Outline {
     }
 }
 
+/// Bucky: what tests read of a finished path (gpui-pre's `Path` had public
+/// bounds and triangles).
+#[cfg(any(test, feature = "test-support"))]
+impl Path {
+    /// The bounds of the path's outline, in logical pixels.
+    pub fn bounds(&self) -> crate::Bounds<Pixels> {
+        let (mut min, mut max) = (point(f32::MAX, f32::MAX), point(f32::MIN, f32::MIN));
+        let mut add = |p: Point<f32>| {
+            min = point(min.x.min(p.x), min.y.min(p.y));
+            max = point(max.x.max(p.x), max.y.max(p.y));
+        };
+        for curve in self.curves.iter() {
+            add(curve.p0);
+            add(curve.p1);
+            // A curve is monotone in y, not always in x.
+            if curve.a.x != 0.0 {
+                let t = -curve.b.x / (2.0 * curve.a.x);
+                if t > 0.0 && t < 1.0 {
+                    add(curve.at(t));
+                }
+            }
+        }
+        if min.x > max.x {
+            return crate::Bounds::default();
+        }
+        crate::Bounds::from_corners(point(px(min.x), px(min.y)), point(px(max.x), px(max.y)))
+    }
+
+    /// Whether the fill covers `at`, in logical pixels.
+    pub fn contains(&self, at: Point<Pixels>) -> bool {
+        let (x, y) = (at.x.as_f32(), at.y.as_f32());
+        let mut winding = 0.0;
+        let mut crossings = 0;
+        for curve in self.curves.iter() {
+            if !(curve.p0.y <= y && y < curve.p1.y) {
+                continue;
+            }
+            // Solve a.y t^2 + b.y t + p0.y = y on [0, 1].
+            let (a, b, c) = (curve.a.y, curve.b.y, curve.p0.y - y);
+            let t = if a.abs() < 1e-6 {
+                -c / b
+            } else {
+                let root = (b * b - 4.0 * a * c).max(0.0).sqrt();
+                let t = (-b + root) / (2.0 * a);
+                if (0.0..=1.0).contains(&t) { t } else { (-b - root) / (2.0 * a) }
+            };
+            if curve.at(t.clamp(0.0, 1.0)).x > x {
+                winding += curve.sign;
+                crossings += 1;
+            }
+        }
+        if self.even_odd {
+            crossings % 2 == 1
+        } else {
+            winding != 0.0
+        }
+    }
+}
+
 impl PathCurve {
+    #[cfg(any(test, feature = "test-support"))]
+    fn at(&self, t: f32) -> Point<f32> {
+        point(
+            self.a.x * t * t + self.b.x * t + self.p0.x,
+            self.a.y * t * t + self.b.y * t + self.p0.y,
+        )
+    }
+
     fn new(p0: Point<f32>, ctrl: Point<f32>, p1: Point<f32>, sign: f32) -> Self {
         Self {
             p0,

@@ -1772,9 +1772,24 @@ impl App {
     /// The function is invoked with a `Window`, which can be used to interact with window-specific
     /// functionality.
     ///
+    /// Bucky: opens the window right away, as gpui-fast 0.1.13 did; upstream's
+    /// asynchronous opening (zed#66285) is [`Self::open_window_async`].
+    pub fn open_window<V: 'static + Render>(
+        &mut self,
+        options: crate::WindowOptions,
+        build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V>,
+    ) -> anyhow::Result<WindowHandle<V>> {
+        if self.quitting {
+            anyhow::bail!("app is quitting");
+        }
+        self.open_window_sync(options, build_root_view)
+    }
+
+    /// Opens a window from a task, as upstream's `open_window` does.
+    ///
     /// Dropping a pending task cancels the request; dropping it after completion does not close
     /// the window.
-    pub fn open_window<V: 'static + Render>(
+    pub fn open_window_async<V: 'static + Render>(
         &mut self,
         options: crate::WindowOptions,
         build_root_view: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,

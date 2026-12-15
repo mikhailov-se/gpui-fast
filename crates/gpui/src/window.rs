@@ -3723,7 +3723,7 @@ impl Window {
     /// Fast keeps apart from it (see [`Self::painted_quads`]), for output
     /// assertions without rasterization (from vendor/gpui-pre).
     #[cfg(any(test, feature = "test-support"))]
-    pub fn painted_paths(&self) -> Vec<crate::Path<ScaledPixels>> {
+    pub fn painted_paths(&self) -> Vec<crate::PaintedPathSample> {
         crate::fast::layers::scene::painted_paths(&self.rendered_frame.scene)
     }
 

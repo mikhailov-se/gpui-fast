@@ -1,6 +1,7 @@
-# Bucky: диагностическая копия gpui-fast 0.1.13
+# Bucky: правки gpui-fast 0.1.23
 
-Только ветка `agent/gpui-fast-trial`. Копия из registry, подключена `[patch.crates-io]`. Добавлена трасса
+Копия 0.1.23 из registry, подключена `[patch.crates-io]`; те же правки — в форке `mikhailov-se/gpui-fast`, ветка
+`bucky/fast-0.1.23` (поверх тега `v0.1.23`; прежние, на 0.1.13, — `bucky/fast-0.1.13`). Добавлена трасса
 `GPUI_FAST_TRACE=1` в stderr (`src/bucky_trace.rs`): notify/refresh с местом вызова, записи в сущности при отрисовке
 (место — последний `Entity::update`), `global_mut` с местом, причина пометки вида грязным
 (`fast/retained.rs::mark_changed_retained_views_dirty`). Без переменной окружения поведение не меняется. Лицензия
@@ -11,22 +12,10 @@ Apache-2.0 исходника сохранена. Подробности — `do
 `fast/splice.rs::splice_layout`: каждый отказ пишет `FASTTRACE layer splice none #N <вид>` (номер — условие по
 порядку; `#3` с разбором собственных чтений, `#8` со списком отложенных отрисовок), удача — `splice ok`.
 
-## Сшивка кешируемого вида (15.12)
+## Сшивка кешируемого вида — в upstream (16.12)
 
-Кешируемый вид (`Entity::cached`/`AnyView::cached`), грязный только из-за вложенного, раньше строился заново целиком;
-теперь дорисовывается из прошлого кадра вокруг перестроенных вложенных видов, как обычный вид.
-
-- `fast/retained.rs`: у записи `RetainedSubtree::cached_root` — узел, в котором содержимое кешируемого вида
-  раскладывается как отдельный корень при его prepaint. Ветка `ViewLayout::Cached` в prepaint сначала пробует
-  `Window::splice_cached`, затем строит вид как раньше.
-- `fast/splice.rs::splice_cached`: условия как у `splice_layout`, но собственные чтения проверяются по правилу
-  кешируемого вида (`notified_dependencies_changed`: запись без `notify` не в счёт) и место — по
-  `retained_context_matches`. Узлы вида — то, что занял его prepaint, кроме узлов дыр (их раскладки и их prepaint).
-  Дыры раскладываются заново на своих узлах; если какая-то раскладка изменилась — корень содержимого считается
-  заново, и собственные узлы вида должны выйти теми же. Иначе — отказ (`splice cached none <причина>`), дыры
-  переходят к перестраиваемому виду (`stash_gaps`).
-- `Splice::cached_kept`: `splice_prepaint` берёт ключи кешируемого вида из него и добавляет к ним узлы, которые дыры
-  заняли раскладкой в этом кадре.
+Своя сшивка кешируемых видов (на 0.1.13) не переносилась: в 0.1.23 то же делает upstream —
+`Window::splice_cached` (#117, «draw a cached view around its notified cached children»).
 
 ## Перерисовка вида без изменения сущности; места чтений в трассе (15.12)
 
@@ -73,12 +62,20 @@ Apache-2.0 исходника сохранена. Подробности — `do
   по ширине (перенос правки `vendor/gpui-pre` 306ab279a); иначе щелчок в левую половину последней клетки ставил
   курсор после неё.
 
-## Тестовые API из патчей gpui-pre: доступность, цвета глифов, контуры (15.12)
+## Тестовые API из патчей gpui-pre: доступность, цвета глифов, контуры (15.12, 16.12)
 
-- `TestWindow`: `a11y_init` и `a11y_tree_update` сохраняют обратные вызовы адаптера и последнее обновление дерева;
-  `VisualTestContext::simulate_accessibility_activation` и `accessibility_tree_update` — как в `vendor/gpui-pre`
-  13f4ac946.
+- `TestWindow::a11y_tree_update` сохраняет последнее обновление дерева, `VisualTestContext::accessibility_tree_update`
+  его отдаёт (как `vendor/gpui-pre` 13f4ac946). `simulate_accessibility_activation` в 0.1.23 есть в upstream.
 - `Window::capture_glyph_colors`: перерисовывает окно целиком и собирает цвета глифов внутри границ. Цвет снимается в
-  обоих путях отрисовки глифа: `paint_glyph` и `paint_glyph_in_run` (`fast::glyphs`, им рисуются строки текста).
+  обоих путях отрисовки глифа: `paint_glyph_with_state` и `paint_glyph_in_run` (`fast::glyphs`).
 - `Window::painted_paths` (`fast::layers::scene::painted_paths`): контуры сцены вместе с группами скруглённой обрезки и
-  слоями прокрутки, как `painted_quads`.
+  слоями прокрутки, как `painted_quads`. В 0.1.23 контур сцены — `PaintedPath` из плиток, поэтому тесты получают
+  `PaintedPathSample` (`bounds` — закрашиваемые пиксели, `content_mask`, `color`).
+- `Path::bounds` и `Path::contains` (тестовые): готовый `Path` в 0.1.23 непрозрачен, а тесты полос строк Kit читали
+  его границы и треугольники.
+
+## Окно открывается сразу (16.12)
+
+В 0.1.23 `App::open_window` возвращает задачу (zed#66285). Bucky открывает окна синхронно в сотнях мест (диалоги,
+дочерние окна, тесты), поэтому `App::open_window` и `AsyncApp::open_window` снова открывают окно сразу и возвращают
+`Result`, как в 0.1.13; асинхронный вариант upstream — `App::open_window_async`.
