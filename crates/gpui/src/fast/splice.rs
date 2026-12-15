@@ -326,16 +326,47 @@ impl Window {
             || self.next_frame.retained.by_id.contains_key(id)
             || crate::fast::layers::paint::inside_layer(self)
         {
-            return None;
+            {
+                crate::bucky_trace::layer(format_args!(
+                    "splice none #1 {}",
+                    crate::bucky_trace::name_of(
+                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                    )
+                ));
+                return None;
+            }
         }
-        let entity = view_entity(id)?;
+        let Some(entity) = view_entity(id) else {
+            crate::bucky_trace::layer(format_args!("splice none entity"));
+            return None;
+        };
         if self.retained_state.notified_entities.contains(&entity) {
-            return None;
+            {
+                crate::bucky_trace::layer(format_args!(
+                    "splice none #2 {}",
+                    crate::bucky_trace::name_of(
+                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                    )
+                ));
+                return None;
+            }
         }
-        let previous = self.rendered_frame.retained.find(id)?;
+        let Some(previous) = self.rendered_frame.retained.find(id) else {
+            crate::bucky_trace::layer(format_args!(
+                "splice none find {}",
+                crate::bucky_trace::name_of(entity)
+            ));
+            return None;
+        };
         let records = &self.rendered_frame.retained.records;
         let record = &records[previous];
-        let layout = record.layout.as_ref()?;
+        let Some(layout) = record.layout.as_ref() else {
+            crate::bucky_trace::layer(format_args!(
+                "splice none layout {}",
+                crate::bucky_trace::name_of(entity)
+            ));
+            return None;
+        };
         // A rebuilt gap can change an offset after gap selection. Let
         // ordinary drawing check each view's reads when it tries to reuse it.
         if read_an_offset(&record.dependencies)
@@ -344,7 +375,33 @@ impl Window {
             || cx.dependencies_changed(&record.own_dependencies, self.inside_notified_view())
             || !self.hovers_unchanged(&record.own_hovers)
         {
-            return None;
+            {
+                let (changed, written, globals, states) =
+                    cx.bucky_explain(&record.own_dependencies);
+                crate::bucky_trace::layer(format_args!(
+                    "splice none #3 {} rem={} text={} deps={} (changed={:?} written={:?} globals={} states={}) offset={} hovers={}",
+                    crate::bucky_trace::name_of(entity),
+                    layout.rem_size != self.rem_size(),
+                    layout.text_style != self.text_style(),
+                    cx.dependencies_changed(&record.own_dependencies, self.inside_notified_view()),
+                    changed
+                        .iter()
+                        .map(|e| crate::bucky_trace::name_of(*e))
+                        .collect::<Vec<_>>(),
+                    written
+                        .iter()
+                        .map(|e| crate::bucky_trace::name_of(*e))
+                        .collect::<Vec<_>>(),
+                    globals.len(),
+                    states,
+                    crate::fast::layers::invalidate::offset_read_changed(
+                        self,
+                        &record.own_dependencies
+                    ),
+                    !self.hovers_unchanged(&record.own_hovers),
+                ));
+                return None;
+            }
         }
 
         // The outermost invalidated views nested in it are the gaps.
@@ -357,7 +414,15 @@ impl Window {
                     || nested.layout.is_none()
                     || !matches!(nested.paint, PaintStatus::Painted { .. })
                 {
-                    return None;
+                    {
+                        crate::bucky_trace::layer(format_args!(
+                            "splice none #4 {}",
+                            crate::bucky_trace::name_of(
+                                view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                            )
+                        ));
+                        return None;
+                    }
                 }
                 // A splice skips the ancestor's prepaint. If that prepaint
                 // places a separate layout root, rebuilding a gap under it
@@ -370,14 +435,30 @@ impl Window {
                     .unwrap()
                     .layout_reaches(layout.root, nested.layout.as_ref().unwrap().root)
                 {
-                    return None;
+                    {
+                        crate::bucky_trace::layer(format_args!(
+                            "splice none #5 {}",
+                            crate::bucky_trace::name_of(
+                                view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                            )
+                        ));
+                        return None;
+                    }
                 }
                 gaps.push(index);
             }
             index += nested.nested + 1;
         }
         if gaps.is_empty() {
-            return None;
+            {
+                crate::bucky_trace::layer(format_args!(
+                    "splice none #6 {}",
+                    crate::bucky_trace::name_of(
+                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                    )
+                ));
+                return None;
+            }
         }
 
         // Deferred views are prepainted after their ancestors have closed
@@ -390,12 +471,41 @@ impl Window {
         for &gap in &gaps {
             let range = &records[gap].prepaint_range;
             if deferred_cursor != range.start.deferred_draws_index {
-                return None;
+                {
+                    crate::bucky_trace::layer(format_args!(
+                        "splice none #7 {}",
+                        crate::bucky_trace::name_of(
+                            view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                        )
+                    ));
+                    return None;
+                }
             }
             deferred_cursor = range.end.deferred_draws_index;
         }
         if deferred_cursor != record.prepaint_range.end.deferred_draws_index {
-            return None;
+            {
+                let draws = &self.rendered_frame.deferred_draws;
+                let range = deferred_cursor..record.prepaint_range.end.deferred_draws_index;
+                let who: Vec<_> = draws
+                    .get(range.clone())
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|d| {
+                        format!(
+                            "{}@{:?}",
+                            crate::bucky_trace::name_of(d.current_view),
+                            d.element_id_stack.last()
+                        )
+                    })
+                    .collect();
+                crate::bucky_trace::layer(format_args!(
+                    "splice none #8 {} range={range:?} gaps={} draws={who:?}",
+                    crate::bucky_trace::name_of(entity),
+                    gaps.len()
+                ));
+                return None;
+            }
         }
 
         let mut kept = kept_keys(
@@ -422,7 +532,15 @@ impl Window {
         let engine = self.layout_engine.as_mut().unwrap();
         let transient_before = engine.transient_count();
         if !engine.try_keep_retained(&kept) {
-            return None;
+            {
+                crate::bucky_trace::layer(format_args!(
+                    "splice none #9 {}",
+                    crate::bucky_trace::name_of(
+                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                    )
+                ));
+                return None;
+            }
         }
 
         // A gap laid out differently from last frame, at the node it had,
@@ -433,7 +551,13 @@ impl Window {
         let mut unchanged = true;
         let mut same_roots = true;
         for gap in gaps {
-            let (gap, gap_layout) = self.lay_out_gap(gap, cx)?;
+            let Some((gap, gap_layout)) = self.lay_out_gap(gap, cx) else {
+                crate::bucky_trace::layer(format_args!(
+                    "splice none lay_out_gap {}",
+                    crate::bucky_trace::name_of(entity)
+                ));
+                return None;
+            };
             built.push(gap);
             match gap_layout {
                 GapLayout::Unchanged => {}
@@ -449,7 +573,15 @@ impl Window {
             // far are taken over by their elements there, not built twice.
             self.layout_engine.as_mut().unwrap().release_kept(&kept);
             self.stash_gaps(built);
-            return None;
+            {
+                crate::bucky_trace::layer(format_args!(
+                    "splice none #10 {}",
+                    crate::bucky_trace::name_of(
+                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                    )
+                ));
+                return None;
+            }
         }
 
         self.next_frame
@@ -484,6 +616,10 @@ impl Window {
                     })
                 }
             });
+        crate::bucky_trace::layer(format_args!(
+            "splice ok {}",
+            crate::bucky_trace::name_of(entity)
+        ));
         Some(Splice {
             previous,
             entity_updates,
