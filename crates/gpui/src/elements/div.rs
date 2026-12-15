@@ -4620,12 +4620,14 @@ impl ScrollHandle {
     }
 
     /// Get the current scroll offset.
+    #[track_caller]
     pub fn offset(&self) -> Point<Pixels> {
         crate::fast::layers::invalidate::note_offset_read(&self.0.borrow().version);
         *self.0.borrow().offset.borrow()
     }
 
     /// Get the maximum scroll offset.
+    #[track_caller]
     pub fn max_offset(&self) -> Point<Pixels> {
         crate::fast::layers::invalidate::note_offset_read(&self.0.borrow().version);
         self.0.borrow().max_offset

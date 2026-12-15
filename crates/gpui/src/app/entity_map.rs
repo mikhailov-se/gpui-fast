@@ -180,8 +180,12 @@ impl EntityMap {
     }
 
     #[inline(always)]
+    #[track_caller]
     pub(super) fn read<T: 'static>(&self, entity: &Entity<T>) -> &T {
         crate::bucky_trace::name(entity.entity_id, type_name::<T>());
+        if self.is_recording() {
+            crate::bucky_trace::read(type_name::<T>(), std::panic::Location::caller());
+        }
         self.assert_valid_context(entity);
         self.read_inner(entity.entity_id)
             .and_then(|entity| entity.downcast_ref())
@@ -569,6 +573,7 @@ impl<T: 'static> Entity<T> {
 
     /// Grab a reference to this entity from the context.
     #[inline]
+    #[track_caller]
     pub fn read<'a>(&self, cx: &'a App) -> &'a T {
         cx.entities.read(self)
     }

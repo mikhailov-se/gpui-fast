@@ -771,6 +771,18 @@ pub(crate) fn note_notify(entities: &mut EntityMap, entity_id: EntityId) {
     }
 }
 
+/// Bucky: draws the view of `entity_id` again, as a notification does,
+/// without stamping the entity changed for the views that read it. For state
+/// only that view draws, as a scroll offset kept in a scroll handle: the
+/// views that read the offset follow it through the handle's version (see
+/// [`crate::fast::layers::invalidate::note_offset_read`]), and the rest of
+/// what the entity holds is as it was. An update before it stays one
+/// without a notification: it counts inside a view notified otherwise.
+pub(crate) fn notify_redraw(cx: &mut App, entity_id: EntityId) {
+    crate::fast::layers::invalidate::note_notify(entity_id);
+    cx.invalidate_windows_of(entity_id);
+}
+
 /// Records that `entity_id` is being updated, as [`note_access`]
 /// does for an access.
 ///

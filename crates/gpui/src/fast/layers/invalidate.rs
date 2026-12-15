@@ -422,6 +422,7 @@ pub(crate) fn list_offset_set(version: &StateVersion) {
 /// Records, for any recording that is open, that the offset of the scroll
 /// state `version` counts changes of was read.
 #[inline]
+#[track_caller]
 pub(crate) fn note_offset_read(version: &StateVersion) {
     note_read(version, Read::Offset);
 }
@@ -437,12 +438,15 @@ pub(crate) fn note_at_end_read(version: &StateVersion, at_end: Option<bool>) {
 }
 
 #[inline]
+#[track_caller]
 fn note_read(version: &StateVersion, read: Read) {
     if !COMPILED {
         return;
     }
+    let at = std::panic::Location::caller();
     OFFSET_READS.with_borrow_mut(|log| {
         if log.recordings > 0 {
+            crate::bucky_trace::read("offset", at);
             log.reads.push(OffsetRead {
                 version: version.clone(),
                 read_at: version.get(),
