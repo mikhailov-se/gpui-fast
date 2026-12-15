@@ -1297,13 +1297,69 @@ pub struct PaintedPath {
     pub(crate) bounds: Bounds<ScaledPixels>,
     pub(crate) tiles: Rc<PathTiles>,
     pub(crate) paint: PathPaint,
+    /// Bucky: the bounds of the path's outline, in device pixels (tests).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) outline: Bounds<ScaledPixels>,
+}
+
+/// Bucky: the quads `Window::insert_quad` split into pieces (an interior
+/// and strips of the whole quad, each masked to its part), so that tests read
+/// the painted quad whole, as before the split.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod split_quads {
+    use super::Quad;
+    use std::{cell::RefCell, collections::HashMap};
+
+    thread_local! {
+        static WHOLE: RefCell<HashMap<String, Quad>> = RefCell::default();
+    }
+
+    /// A piece by what does not change when it moves: its shape and paint,
+    /// and its mask relative to its bounds.
+    fn key(piece: &Quad) -> String {
+        let mask = piece.content_mask.bounds;
+        format!(
+            "{:?}|{:?},{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            piece.bounds.size,
+            mask.origin.x.0 - piece.bounds.origin.x.0,
+            mask.origin.y.0 - piece.bounds.origin.y.0,
+            mask.size,
+            piece.background,
+            piece.border_color,
+            piece.border_widths,
+            piece.corner_radii,
+        )
+    }
+
+    /// Notes that `piece` was painted for `whole`.
+    pub(crate) fn note(piece: &Quad, whole: &Quad) {
+        WHOLE.with(|wholes| wholes.borrow_mut().insert(key(piece), *whole));
+    }
+
+    /// The quad `piece` was painted for, moved where `piece` is.
+    pub(crate) fn whole(piece: &Quad) -> Option<Quad> {
+        let mut whole = WHOLE.with(|wholes| wholes.borrow().get(&key(piece)).copied())?;
+        let dx = piece.bounds.origin.x - whole.bounds.origin.x;
+        let dy = piece.bounds.origin.y - whole.bounds.origin.y;
+        whole.bounds.origin = piece.bounds.origin;
+        whole.content_mask.bounds.origin.x += dx;
+        whole.content_mask.bounds.origin.y += dy;
+        whole.order = piece.order;
+        Some(whole)
+    }
+
+    /// Whether `a` and `b` are the same painted quad.
+    pub(crate) fn same(a: &Quad, b: &Quad) -> bool {
+        format!("{a:?}") == format!("{b:?}")
+    }
 }
 
 /// Bucky: a painted path as tests see it (see [`Window::painted_paths`](crate::Window::painted_paths)).
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug)]
 pub struct PaintedPathSample {
-    /// The bounds of the pixels the path paints, in device pixels.
+    /// The bounds of the path's outline, in device pixels, as gpui-pre's
+    /// `Path::bounds` were.
     pub bounds: Bounds<ScaledPixels>,
     /// The mask the path is drawn within.
     pub content_mask: ContentMask<ScaledPixels>,
@@ -1320,6 +1376,8 @@ impl PaintedPath {
         content_mask: ContentMask<Pixels>,
         color: Background,
     ) -> Self {
+        #[cfg(any(test, feature = "test-support"))]
+        let outline = path.bounds().scale(scale_factor);
         // fast: on the grid fast::layers draws a path moved into a layer on.
         let content_mask = crate::fast::layers::paint::snap_mask(content_mask.scale(scale_factor));
         let tiles = crate::fast::path_cache::bin(&path, scale_factor);
@@ -1336,6 +1394,8 @@ impl PaintedPath {
             bounds: tiles.painted_bounds(),
             tiles,
             paint,
+            #[cfg(any(test, feature = "test-support"))]
+            outline,
         }
     }
 
@@ -1347,7 +1407,7 @@ impl PaintedPath {
     #[cfg(any(test, feature = "test-support"))]
     pub fn sample(&self) -> PaintedPathSample {
         PaintedPathSample {
-            bounds: self.bounds,
+            bounds: self.outline,
             content_mask: self.paint.content_mask.clone(),
             color: self.paint.color,
         }
@@ -1376,6 +1436,10 @@ impl PaintedPath {
             size: bounds.size,
         };
         self.bounds = move_bounds(self.bounds);
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.outline = move_bounds(self.outline);
+        }
         self.paint.bounds = move_bounds(self.paint.bounds);
         self.paint.content_mask.bounds = move_bounds(self.paint.content_mask.bounds);
         self.tiles = Rc::new(self.tiles.translated(point(delta.x.0, delta.y.0)));

@@ -2848,7 +2848,11 @@ impl App {
     #[track_caller]
     pub fn global_mut<G: Global>(&mut self) -> &mut G {
         let global_type = TypeId::of::<G>();
-        crate::bucky_trace::global_write(global_type, type_name::<G>(), std::panic::Location::caller());
+        crate::bucky_trace::global_write(
+            global_type,
+            type_name::<G>(),
+            std::panic::Location::caller(),
+        );
         self.push_effect(Effect::NotifyGlobalObservers { global_type });
         self.globals_by_type
             .get_mut(&global_type)

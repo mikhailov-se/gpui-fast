@@ -5803,20 +5803,25 @@ impl Window {
         };
 
         if inner_bounds.is_empty() {
+            #[cfg(any(test, feature = "test-support"))]
+            crate::scene::split_quads::note(&strip_quad, &quad);
             self.next_frame.scene.insert_primitive(strip_quad);
             return;
         }
 
         crate::fast::scene::begin_quad_pieces(&mut self.next_frame.scene);
         if has_background {
-            self.next_frame.scene.insert_primitive(Quad {
+            let interior = Quad {
                 content_mask: ContentMask {
                     bounds: quad.content_mask.bounds.intersect(&inner_bounds),
                 },
                 border_widths: Edges::default(),
                 corner_radii: Corners::default(),
                 ..quad
-            });
+            };
+            #[cfg(any(test, feature = "test-support"))]
+            crate::scene::split_quads::note(&interior, &quad);
+            self.next_frame.scene.insert_primitive(interior);
         }
 
         let strips = [
@@ -5843,12 +5848,15 @@ impl Window {
         ];
 
         for strip in strips {
-            self.next_frame.scene.insert_primitive(Quad {
+            let strip = Quad {
                 content_mask: ContentMask {
                     bounds: quad.content_mask.bounds.intersect(&strip),
                 },
                 ..strip_quad
-            });
+            };
+            #[cfg(any(test, feature = "test-support"))]
+            crate::scene::split_quads::note(&strip, &quad);
+            self.next_frame.scene.insert_primitive(strip);
         }
         crate::fast::scene::end_quad_pieces(&mut self.next_frame.scene);
     }

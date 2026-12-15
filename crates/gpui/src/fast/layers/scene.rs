@@ -403,7 +403,35 @@ pub(crate) fn painted_quads(scene: &Scene) -> Vec<crate::Quad> {
             }
         }
     }
-    quads
+    join_quad_pieces(quads)
+}
+
+/// Bucky: the quads `Window::insert_quad` split into pieces, whole, as
+/// tests read them (see [`crate::scene::split_quads`]).
+#[cfg(any(test, feature = "test-support"))]
+fn join_quad_pieces(quads: Vec<crate::Quad>) -> Vec<crate::Quad> {
+    use crate::scene::split_quads;
+    let mut joined: Vec<crate::Quad> = Vec::with_capacity(quads.len());
+    let mut last_whole = false;
+    for quad in quads {
+        match split_quads::whole(&quad) {
+            Some(whole) => {
+                let repeated = last_whole
+                    && joined
+                        .last()
+                        .is_some_and(|last| split_quads::same(last, &whole));
+                if !repeated {
+                    joined.push(whole);
+                }
+                last_whole = true;
+            }
+            None => {
+                joined.push(quad);
+                last_whole = false;
+            }
+        }
+    }
+    joined
 }
 
 /// Bucky: the paths `scene` draws, in window space, as [`painted_quads`]

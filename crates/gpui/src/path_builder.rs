@@ -564,7 +564,11 @@ impl Path {
             } else {
                 let root = (b * b - 4.0 * a * c).max(0.0).sqrt();
                 let t = (-b + root) / (2.0 * a);
-                if (0.0..=1.0).contains(&t) { t } else { (-b - root) / (2.0 * a) }
+                if (0.0..=1.0).contains(&t) {
+                    t
+                } else {
+                    (-b - root) / (2.0 * a)
+                }
             };
             if curve.at(t.clamp(0.0, 1.0)).x > x {
                 winding += curve.sign;
