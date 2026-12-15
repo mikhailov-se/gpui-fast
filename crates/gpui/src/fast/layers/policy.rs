@@ -298,6 +298,11 @@ pub(crate) fn decide(
         history |= 1;
         demote |= !replayed && history.count_ones() >= DEMOTE_AFTER_CHANGED_FRAMES;
     }
+    crate::bucky_trace::layer(format_args!(
+        "policy decision={decision:?} demote={demote} streak={streak} record={} demoted_until={demoted_until:?} jumped={jumped} leapt={leapt} owner_animating={owner_animating} ineligible={ineligible} retry_at={:?} replayed={replayed}",
+        layer.record.is_some(),
+        policy.retry_at,
+    ));
     let decision = if demote { Decision::Bypass } else { decision };
 
     let starting_cache = decision == Decision::Repaint && layer.record.is_none();

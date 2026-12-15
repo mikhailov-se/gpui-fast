@@ -859,18 +859,39 @@ pub(crate) fn begin_uniform_list(
     y_flipped: bool,
 ) -> Rows {
     if !COMPILED || !LIST_LAYERS || y_flipped || item_height <= Pixels::ZERO {
+        crate::bucky_trace::layer(format_args!("uniform none: flipped={y_flipped} height={item_height:?}"));
         return Rows(None);
     }
     let Some(id) = id else {
+        crate::bucky_trace::layer(format_args!("uniform none: no id"));
         return Rows(None);
     };
     if paint::inside_layer(window) || !list_layers_active(window, cx) {
+        crate::bucky_trace::layer(format_args!(
+            "uniform none: inside_layer={} active={} a11y={} refreshing={} drag={} retention={} enabled={}",
+            paint::inside_layer(window),
+            super::active(window, cx),
+            window.a11y.is_active(),
+            window.refreshing,
+            cx.has_active_drag(),
+            window.retained_state.view_retention,
+            window.fast_layers.enabled,
+        ));
         return Rows(None);
     }
     let viewport = window.content_mask().bounds;
     let content_size = size(padded_bounds.size.width, item_height * item_count);
     let decision = policy::decide(window, cx, id, padded_bounds, content_size, scroll_offset);
+    let before_input = decision;
     let decision = input::decide(window, id, decision);
+    if before_input != decision {
+        crate::bucky_trace::layer(format_args!("input {before_input:?} -> {decision:?}"));
+    }
+    crate::bucky_trace::layer(format_args!(
+        "uniform decision={decision:?} scrolled={} offset={scroll_offset:?} bounds={:?}",
+        invalidate::scrolled(window, id),
+        padded_bounds.size
+    ));
     if decision == Decision::Bypass {
         let frame = window.fast_layers.frame;
         if let Some(layer) = window.fast_layers.layers.get_mut(id) {

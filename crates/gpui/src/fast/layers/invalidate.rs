@@ -921,11 +921,27 @@ pub(crate) fn scroll_only(
     record: &LayerRecord,
 ) -> bool {
     let source = window.fast_layers.scrolls.source(id);
-    !changed(window, cx, &record.dependencies, source.as_ref())
-        && window.hovers_unchanged(&record.hovers)
-        && !nested_container_scrolled(window, id)
-        && !content_view_notified(window, id, record)
-        && owner_scrolled_only(window, cx, id, source.as_ref())
+    let content_changed = changed(window, cx, &record.dependencies, source.as_ref());
+    let hovers = window.hovers_unchanged(&record.hovers);
+    let nested = nested_container_scrolled(window, id);
+    let notified = content_view_notified(window, id, record);
+    let owner = owner_change(window, cx, id, source.as_ref());
+    if !content_changed && hovers && !nested && !notified && owner == OwnerChange::Scrolled {
+        return true;
+    }
+    let (explain_changed, explain_written, globals, states) = cx.bucky_explain(&record.dependencies);
+    crate::bucky_trace::layer(format_args!(
+        "scroll_only=false content_changed={content_changed} hovers_unchanged={hovers} nested={nested} content_notified={notified} owner={} | content deps: changed={} written={} globals={} states={states}",
+        match owner {
+            OwnerChange::Scrolled => "scrolled",
+            OwnerChange::Rerendered => "rerendered",
+            OwnerChange::Changed => "changed",
+        },
+        explain_changed.iter().map(|e| crate::bucky_trace::name_of(*e)).collect::<Vec<_>>().join(","),
+        explain_written.iter().map(|e| crate::bucky_trace::name_of(*e)).collect::<Vec<_>>().join(","),
+        globals.len(),
+    ));
+    false
 }
 
 /// The views drawn inside a scroll container's content this frame, which
@@ -1085,6 +1101,12 @@ fn owner_change(
         || source.is_some_and(|source| render_read_offset(own, source))
         || offset_read_changed(window, own)
     {
+        crate::bucky_trace::layer(format_args!(
+            "owner changed: content_view_dirty={content_view_dirty} render_read_offset={} offset_read_changed={} dirty_views={}",
+            source.is_some_and(|source| render_read_offset(own, source)),
+            offset_read_changed(window, own),
+            window.dirty_views.len(),
+        ));
         OwnerChange::Changed
     } else if notified || changed(window, cx, own, source) {
         OwnerChange::Rerendered
