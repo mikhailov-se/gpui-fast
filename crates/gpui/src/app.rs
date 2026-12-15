@@ -3182,6 +3182,29 @@ impl App {
         self.invalidate_windows_of(entity_id);
     }
 
+    /// Bucky: what a test changed in `entity_id` directly is shown, as
+    /// upstream shows it by drawing the whole window again: the views that
+    /// read the entity are built again and the windows showing it draw. Its
+    /// observers are not told, as nothing notified them upstream either.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn note_changed_by_test(&mut self, entity_id: EntityId) {
+        crate::fast::dependencies::note_notify(&mut self.entities, entity_id);
+        let window_invalidators = self
+            .window_invalidators_by_entity
+            .get(&entity_id)
+            .cloned()
+            .unwrap_or_default();
+        for (window_id, invalidator) in window_invalidators.iter() {
+            if self
+                .tracked_entities
+                .get(window_id)
+                .is_some_and(|set| set.contains(&entity_id))
+            {
+                invalidator.invalidate_view_quietly(entity_id);
+            }
+        }
+    }
+
     pub(crate) fn invalidate_windows_of(&mut self, entity_id: EntityId) {
         let window_invalidators = mem::take(
             self.window_invalidators_by_entity

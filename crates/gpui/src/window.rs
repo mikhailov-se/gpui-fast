@@ -167,6 +167,24 @@ impl WindowInvalidator {
         }
     }
 
+    /// Bucky: marks the window to draw `entity`'s views again, as
+    /// [`Self::invalidate_view`] does, without notifying its observers.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn invalidate_view_quietly(&self, entity: EntityId) {
+        let mut inner = self.inner.borrow_mut();
+        inner.update_count += 1;
+        inner.dirty_views.insert(entity);
+        if inner.draw_phase == DrawPhase::None {
+            let became_dirty = !inner.dirty;
+            inner.dirty = true;
+            let waker = became_dirty.then(|| inner.platform_waker.clone()).flatten();
+            drop(inner);
+            if let Some(waker) = waker {
+                waker();
+            }
+        }
+    }
+
     pub fn invalidate_view(&self, entity: EntityId, cx: &mut App) -> bool {
         let mut inner = self.inner.borrow_mut();
         inner.update_count += 1;

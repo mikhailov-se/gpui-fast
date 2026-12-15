@@ -58,8 +58,14 @@ impl AppContext for TestAppContext {
         handle: &Entity<T>,
         update: impl FnOnce(&mut T, &mut Context<T>) -> R,
     ) -> R {
+        // Bucky: upstream draws the whole window again and shows what a test
+        // changed directly; here the views that read the entity are only
+        // built again when it changed for them. Show it as upstream does,
+        // without telling observers (see `App::note_changed_by_test`).
         let mut app = self.app.borrow_mut();
-        app.update_entity(handle, update)
+        let result = app.update_entity(handle, update);
+        app.note_changed_by_test(handle.entity_id());
+        result
     }
 
     fn as_mut<'a, T>(&'a mut self, _: &Entity<T>) -> super::GpuiBorrow<'a, T>
