@@ -43,7 +43,7 @@ pub(crate) fn name(entity: crate::EntityId, name: &'static str) {
     }
 }
 
-fn name_of(entity: crate::EntityId) -> &'static str {
+pub(crate) fn name_of(entity: crate::EntityId) -> &'static str {
     NAMES.with_borrow(|names| names.get(&entity).copied().unwrap_or("?"))
 }
 
@@ -111,5 +111,12 @@ pub(crate) fn global_write(id: std::any::TypeId, name: &'static str, at: &std::p
     if enabled() {
         global_name(id, name);
         eprintln!("FASTTRACE global {name} {}:{}", at.file(), at.line());
+    }
+}
+
+/// Решение слоя прокрутки: место, причина.
+pub(crate) fn layer(what: std::fmt::Arguments<'_>) {
+    if enabled() {
+        eprintln!("FASTTRACE layer {what}");
     }
 }
