@@ -1629,6 +1629,13 @@ pub struct Window {
     pub(crate) next_tooltip_id: TooltipId,
     pub(crate) tooltip_bounds: Option<TooltipBounds>,
     pub(crate) next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>>,
+    /// Bucky: views that asked for an animation frame in a test, built again
+    /// on its next draw (see [`Self::request_animation_frame`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) test_animation_views: RefCell<FxHashSet<EntityId>>,
+    /// Bucky: the window is a test platform's window, drawn by tests.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) test_window: bool,
     pub(crate) dirty_views: FxHashSet<EntityId>,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
@@ -2080,6 +2087,8 @@ impl Window {
                 use_display_p3,
             },
         )?;
+        #[cfg(any(test, feature = "test-support"))]
+        let test_window = platform_window.as_test().is_some();
 
         let tab_bar_visible = platform_window.tab_bar_visible();
         SystemWindowTabController::init_visible(cx, tab_bar_visible);
@@ -2839,6 +2848,10 @@ impl Window {
             rendered_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame: Frame::new(DispatchTree::new(cx.keymap.clone(), cx.actions.clone())),
             next_frame_callbacks,
+            #[cfg(any(test, feature = "test-support"))]
+            test_animation_views: RefCell::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            test_window,
             next_hitbox_id: HitboxId(0),
             native_views: Vec::new(),
             next_native_view_id: 0,
@@ -3481,6 +3494,15 @@ impl Window {
         crate::bucky_trace::event("animation_frame", "", std::panic::Location::caller());
         let entity = self.current_view();
         crate::fast::layers::invalidate::note_animation_frame(self, entity);
+        // Bucky: tests have no frame loop and draw when they choose; upstream
+        // builds the whole window on every draw and shows the animation's
+        // progress either way. Build the view again on the next draw, without
+        // making the window dirty: a running animation would draw forever.
+        #[cfg(any(test, feature = "test-support"))]
+        if self.test_window {
+            self.test_animation_views.borrow_mut().insert(entity);
+            return;
+        }
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
 
@@ -3662,7 +3684,9 @@ impl Window {
     /// whose bounds don't intersect their content mask are culled at paint time and won't appear.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_quads(&self) -> Vec<Quad> {
-        self.rendered_frame.scene.quads.clone()
+        // Bucky: with what Fast keeps apart from the frame's scene's quads:
+        // rounded clip groups and scroll layers.
+        crate::fast::layers::scene::painted_quads(&self.rendered_frame.scene)
     }
 
     /// Returns the underlines in the most recently rendered frame's scene.
@@ -4326,6 +4350,15 @@ impl Window {
         // Set up the per-App arena for element allocation during this draw.
         // This ensures that multiple test Apps have isolated arenas.
         let arena_scope = ElementArenaScope::enter(&cx.element_arena);
+
+        // Bucky: animations in a test ask to be built again on its next
+        // draw, see `request_animation_frame`.
+        #[cfg(any(test, feature = "test-support"))]
+        if self.test_window {
+            for view in self.test_animation_views.take() {
+                self.invalidator.invalidate_view_quietly(view);
+            }
+        }
 
         if self.platform_window.prepare_frame() {
             self.refresh();
