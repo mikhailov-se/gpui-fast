@@ -21,7 +21,6 @@
 //! was placed as an entity or an `AnyView`, and [`Rebuild`] what it inherited.
 
 use crate::fast::dependencies::RenderDependencies;
-use crate::fast::layers::invalidate::read_an_offset;
 use crate::fast::retained::{EnclosingRetained, OpenPaint};
 use crate::fast::retained::{
     PaintStatus, RetainedLayout, RetainedSubtree, ViewLayoutState, ViewPrepaint, ViewPrepaintState,
@@ -367,9 +366,15 @@ impl Window {
             ));
             return None;
         };
-        // A rebuilt gap can change an offset after gap selection. Let
-        // ordinary drawing check each view's reads when it tries to reuse it.
-        if read_an_offset(&record.dependencies)
+        // Bucky: an offset the view read itself that changed builds it
+        // again. Upstream (#257) refuses a view any of whose nested views
+        // read any offset, as a rebuilt gap can change one after gap
+        // selection; in an IDE nearly every window holds a scrolled list,
+        // so the views around it were built on every frame. A gap that
+        // changes an offset the copied views read is found in
+        // `splice_paint`, and they are built on the next frame, as for a
+        // view drawn from last frame.
+        if crate::fast::layers::invalidate::offset_read_changed(self, &record.own_dependencies)
             || layout.rem_size != self.rem_size()
             || layout.text_style != self.text_style()
             || cx.dependencies_changed(&record.own_dependencies, self.inside_notified_view())
@@ -652,23 +657,64 @@ impl Window {
             || self.next_frame.retained.by_id.contains_key(id)
             || crate::fast::layers::paint::inside_layer(self)
         {
-            return None;
+            {
+                crate::bucky_trace::layer(format_args!(
+                    "splice cached none #1 {}",
+                    crate::bucky_trace::name_of(
+                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                    )
+                ));
+                return None;
+            }
         }
-        let entity = view_entity(id)?;
+        let Some(entity) = view_entity(id) else {
+            crate::bucky_trace::layer(format_args!("splice cached none entity"));
+            return None;
+        };
         if self.retained_state.notified_entities.contains(&entity) {
-            return None;
+            {
+                crate::bucky_trace::layer(format_args!(
+                    "splice cached none #2 {}",
+                    crate::bucky_trace::name_of(
+                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                    )
+                ));
+                return None;
+            }
         }
-        let previous = self.rendered_frame.retained.find(id)?;
-        if !self.retained_context_matches(previous, bounds) {
+        let Some(previous) = self.rendered_frame.retained.find(id) else {
+            crate::bucky_trace::layer(format_args!(
+                "splice cached none find {}",
+                crate::bucky_trace::name_of(entity)
+            ));
             return None;
+        };
+        if !self.retained_context_matches(previous, bounds) {
+            {
+                crate::bucky_trace::layer(format_args!(
+                    "splice cached none #3 {}",
+                    crate::bucky_trace::name_of(
+                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                    )
+                ));
+                return None;
+            }
         }
         let records = &self.rendered_frame.retained.records;
         let record = &records[previous];
-        if read_an_offset(&record.dependencies)
+        if crate::fast::layers::invalidate::offset_read_changed(self, &record.own_dependencies)
             || cx.notified_dependencies_changed(&record.own_dependencies)
             || !self.hovers_unchanged(&record.own_hovers)
         {
-            return None;
+            {
+                crate::bucky_trace::layer(format_args!(
+                    "splice cached none #4 {}",
+                    crate::bucky_trace::name_of(
+                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                    )
+                ));
+                return None;
+            }
         }
 
         let mut gaps = Vec::new();
@@ -682,14 +728,30 @@ impl Window {
                     .is_some_and(|rebuild| rebuild.is_cached())
                     || !matches!(nested.paint, PaintStatus::Painted { .. })
                 {
-                    return None;
+                    {
+                        crate::bucky_trace::layer(format_args!(
+                            "splice cached none #5 {}",
+                            crate::bucky_trace::name_of(
+                                view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                            )
+                        ));
+                        return None;
+                    }
                 }
                 gaps.push(index);
             }
             index += nested.nested + 1;
         }
         if gaps.is_empty() {
-            return None;
+            {
+                crate::bucky_trace::layer(format_args!(
+                    "splice cached none #6 {}",
+                    crate::bucky_trace::name_of(
+                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                    )
+                ));
+                return None;
+            }
         }
         // As in `splice_layout`: deferred draws outside the gaps could replay
         // a dirty view.
@@ -697,19 +759,42 @@ impl Window {
         for &gap in &gaps {
             let range = &records[gap].prepaint_range;
             if deferred_cursor != range.start.deferred_draws_index {
-                return None;
+                {
+                    crate::bucky_trace::layer(format_args!(
+                        "splice cached none #7 {}",
+                        crate::bucky_trace::name_of(
+                            view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                        )
+                    ));
+                    return None;
+                }
             }
             deferred_cursor = range.end.deferred_draws_index;
         }
         if deferred_cursor != record.prepaint_range.end.deferred_draws_index {
-            return None;
+            {
+                crate::bucky_trace::layer(format_args!(
+                    "splice cached none #8 {}",
+                    crate::bucky_trace::name_of(
+                        view_entity(id).unwrap_or(crate::EntityId::from(0u64))
+                    )
+                ));
+                return None;
+            }
         }
 
         let entity_updates = cx.entities.access_log.update_generation();
         let gaps = gaps
             .into_iter()
             .map(|gap| self.cached_gap(gap, cx))
-            .collect::<Option<Vec<_>>>()?;
+            .collect::<Option<Vec<_>>>();
+        let Some(gaps) = gaps else {
+            crate::bucky_trace::layer(format_args!(
+                "splice cached none gap {}",
+                crate::bucky_trace::name_of(entity)
+            ));
+            return None;
+        };
         // As in `splice_layout`: keep the reused parts' reads in the window's
         // entity subscriptions and in any enclosing dependency recording.
         cx.replay_dependencies(&self.rendered_frame.retained.records[previous].dependencies);
@@ -1245,6 +1330,8 @@ impl Window {
         let record = &self.rendered_frame.retained.records[*previous];
         let paint_range = record.paint_range.clone();
         let own_hovers = record.own_hovers.clone();
+        let own_offsets = crate::fast::layers::invalidate::read_an_offset(&record.own_dependencies)
+            .then(|| record.own_dependencies.clone());
 
         self.retained_state.subtree_stack.push(id.clone());
         // The gaps' hovers are nested in this view's.
@@ -1331,9 +1418,21 @@ impl Window {
         self.retained_state.open_paints.pop();
         self.retained_state.subtree_stack.pop();
 
-        // As for a view drawn from last frame, a hover found changed only now
-        // builds it on the next frame.
-        if !(self.hovers_unchanged(&own_hovers) && self.hovers_unchanged(&copied_hovers)) {
+        // Bucky: an offset that the view or the views copied with it read,
+        // changed by a gap built again after gap selection (see
+        // `splice_layout`).
+        let offset_changed = own_offsets.as_ref().is_some_and(|dependencies| {
+            crate::fast::layers::invalidate::offset_read_changed(self, dependencies)
+        }) || copied.iter().any(|&(copy, _)| {
+            let dependencies = &self.next_frame.retained.records[copy].dependencies;
+            crate::fast::layers::invalidate::read_an_offset(dependencies)
+                && crate::fast::layers::invalidate::offset_read_changed(self, dependencies)
+        });
+        // As for a view drawn from last frame, a hover or an offset found
+        // changed only now builds it on the next frame.
+        if offset_changed
+            || !(self.hovers_unchanged(&own_hovers) && self.hovers_unchanged(&copied_hovers))
+        {
             self.retained_state
                 .subtrees_dirty_next_frame
                 .extend(self.retained_state.subtree_stack.iter().cloned());
