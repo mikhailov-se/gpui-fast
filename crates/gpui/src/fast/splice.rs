@@ -476,10 +476,17 @@ impl Window {
         // Copying a deferred draw outside the rebuilt gaps could therefore
         // replay a dirty view. Rebuild the ancestor to reach those draws;
         // deferred draws inside a gap are safe because that gap rebuilds them.
+        // Bucky: a deferred draw that held no views is copied with the rest:
+        // what it read itself is the ancestor's own reads, checked above. In
+        // an IDE a dock's resize handle is deferred to stay over the panels
+        // beside it, and the dock was built again on every caret blink.
         let mut deferred_cursor = record.prepaint_range.start.deferred_draws_index;
         for &gap in &gaps {
             let range = &records[gap].prepaint_range;
-            if deferred_cursor != range.start.deferred_draws_index {
+            if deferred_views(
+                &self.rendered_frame.deferred_draws,
+                deferred_cursor..range.start.deferred_draws_index,
+            ) {
                 {
                     crate::bucky_trace::layer(format_args!(
                         "splice none #7 {}",
@@ -492,7 +499,10 @@ impl Window {
             }
             deferred_cursor = range.end.deferred_draws_index;
         }
-        if deferred_cursor != record.prepaint_range.end.deferred_draws_index {
+        if deferred_views(
+            &self.rendered_frame.deferred_draws,
+            deferred_cursor..record.prepaint_range.end.deferred_draws_index,
+        ) {
             {
                 let draws = &self.rendered_frame.deferred_draws;
                 let range = deferred_cursor..record.prepaint_range.end.deferred_draws_index;
@@ -718,12 +728,18 @@ impl Window {
         let mut deferred_cursor = record.prepaint_range.start.deferred_draws_index;
         for &gap in &gaps {
             let range = &records[gap].prepaint_range;
-            if deferred_cursor != range.start.deferred_draws_index {
+            if deferred_views(
+                &self.rendered_frame.deferred_draws,
+                deferred_cursor..range.start.deferred_draws_index,
+            ) {
                 return refuse_cached(format_args!("deferred {}", name_of(entity)));
             }
             deferred_cursor = range.end.deferred_draws_index;
         }
-        if deferred_cursor != record.prepaint_range.end.deferred_draws_index {
+        if deferred_views(
+            &self.rendered_frame.deferred_draws,
+            deferred_cursor..record.prepaint_range.end.deferred_draws_index,
+        ) {
             return refuse_cached(format_args!("deferred {}", name_of(entity)));
         }
 
@@ -1788,4 +1804,13 @@ fn refuse_cached<T>(why: std::fmt::Arguments<'_>) -> Option<T> {
 #[inline]
 fn name_of(entity: crate::EntityId) -> &'static str {
     crate::bucky_trace::name_of(entity)
+}
+
+/// Bucky: whether a deferred draw in `range` of last frame's `draws` held
+/// views, which a splice outside its gaps could replay dirty.
+fn deferred_views(draws: &[DeferredDraw], range: Range<usize>) -> bool {
+    draws
+        .get(range.clone())
+        .is_none_or(|draws| draws.iter().any(|draw| !draw.retained_records.is_empty()))
+        && !range.is_empty()
 }

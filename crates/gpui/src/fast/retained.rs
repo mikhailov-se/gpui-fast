@@ -1447,6 +1447,13 @@ pub(crate) fn begin_deferred_paint(
 #[derive(Clone, Default)]
 pub(crate) struct DeferredRecords(Range<usize>);
 
+impl DeferredRecords {
+    /// Bucky: whether the deferred draw held no views.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// The prepaint of one deferred draw, for the records it leaves to be noted
 /// as its own. See [`DeferredRecords`].
 pub(crate) struct DeferredRecording {
