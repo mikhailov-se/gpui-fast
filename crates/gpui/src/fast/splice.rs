@@ -1166,6 +1166,17 @@ impl Window {
                 Some(node) => node,
                 None => self.next_frame.dispatch_tree.push_node(),
             };
+            // Bucky: a cached view lays out what it holds as it is
+            // prepainted, so the states its gap asked for as it was laid out
+            // belong to its prepaint, as when it is built. Asked for before
+            // its prepaint began, they would fall outside it, and a frame
+            // that copies it whole, as when the view around it is built,
+            // would drop them.
+            if cached {
+                self.next_frame
+                    .accessed_element_states
+                    .extend(gap.element_states.iter().cloned());
+            }
             let scope = crate::fast::layout_key::enter_prepaint_scope(self, gap.layout_key);
             let gap = &mut gaps[segment];
             let prepaint = crate::fast::retained::prepaint_view(
